@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { COMPRESSIONS, FORMATS, SSL_MODES } from './options.ts'
+import { passwordProblem } from './password.ts'
 
 /**
  * Everything the browser may send. The rules exist only here, on the server's
@@ -20,6 +21,11 @@ const secret = z
   .string()
   .max(4000, 'This is too long.')
   .refine((value) => !value.includes('\0'), 'This contains a character that is not allowed.')
+
+const newPassword = secret.superRefine((value, context) => {
+  const message = passwordProblem(value)
+  if (message) context.addIssue({ code: 'custom', message })
+})
 
 const count = (max: number) =>
   z
@@ -43,12 +49,12 @@ const httpUrl = z
 export const setupInput = z.object({
   code: line('The setup code', 80),
   username: line('The username', 60),
-  password: secret,
+  password: newPassword,
 })
 export const loginInput = z.object({ username: line('The username', 60), password: secret })
 export const secondFactorInput = z.object({ code: line('The code', 40) })
 export const confirmInput = z.object({ password: secret })
-export const passwordInput = z.object({ current: secret, next: secret })
+export const passwordInput = z.object({ current: secret, next: newPassword })
 
 // ── Databases ────────────────────────────────────────────────────────────────
 

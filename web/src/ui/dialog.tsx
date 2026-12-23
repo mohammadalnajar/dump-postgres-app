@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import { type ApiError, toApiError } from '../lib/api.ts'
 import { Button, IconButton, type Look } from './button.tsx'
 import { Problem } from './page.tsx'
@@ -17,10 +17,11 @@ export function Dialog({
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
   const pressedOutside = useRef(false)
-  useEffect(() => {
+  // A layout effect, because closing gives the focus back to the button that opened the
+  // dialog, and that only works while the dialog is still part of the page.
+  useLayoutEffect(() => {
     const dialog = ref.current
     dialog?.showModal()
-    // Closing gives the focus back to the button that opened it.
     return () => dialog?.close()
   }, [])
   return (

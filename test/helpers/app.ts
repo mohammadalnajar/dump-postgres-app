@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { loadConfig } from '../../server/config.ts'
 import { type RunningApp, startApp } from '../../server/main.ts'
@@ -52,7 +52,8 @@ export async function startTestApp(
       LOG_LEVEL: process.env.TEST_LOG ?? 'silent',
       DATA_DIR: join(dir, 'data'),
       BACKUP_DIR: join(dir, 'backups'),
-      SANDBOX_DIR: join('/var/tmp', `pgb-sandbox-${process.pid}`),
+      // Not in the folder of the app: when the tests run as root, the test server runs as another user.
+      SANDBOX_DIR: join('/var/tmp', `pgb-sandbox-${basename(dir)}`),
       ...options.env,
     },
     dir,

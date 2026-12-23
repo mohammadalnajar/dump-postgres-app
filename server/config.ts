@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { passwordProblem } from '../shared/password.ts'
 import { LOG_LEVELS, type LogLevel } from './lib/log.ts'
-import { passwordProblem } from './lib/password.ts'
 
 export interface Config {
   port: number
@@ -59,11 +60,7 @@ export function loadConfig(env: Env = process.env, root = resolve(import.meta.di
     title: text('APP_TITLE') ?? 'Postgres Backup',
     dataDir,
     backupDir: resolve(root, text('BACKUP_DIR') ?? 'backups'),
-    // Root starts test servers as another user, who cannot enter the data folder.
-    sandboxDir: resolve(
-      root,
-      text('SANDBOX_DIR') ?? (process.getuid?.() === 0 ? '/var/tmp/postgres-backup' : `${dataDir}/sandbox`),
-    ),
+    sandboxDir: resolve(root, text('SANDBOX_DIR') ?? defaultSandboxDir(dataDir)),
     webDir: resolve(root, text('WEB_DIR') ?? 'dist/web'),
     trustProxy: parseTrustProxy(text('TRUST_PROXY')),
     timezone: validTimezone(text('TZ')) ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC',
@@ -78,6 +75,16 @@ export function loadConfig(env: Env = process.env, root = resolve(import.meta.di
     sessionMaxMs: 7 * 24 * HOUR,
     pgBinDirs: (text('PG_BIN_DIRS') ?? '').split(':').filter(Boolean),
   }
+}
+
+/**
+ * Root starts test servers as another user, who cannot enter the data folder.
+ * Every installation gets a folder of its own, because a starting app removes
+ * what it finds there.
+ */
+function defaultSandboxDir(dataDir: string): string {
+  if (process.getuid?.() !== 0) return `${dataDir}/sandbox`
+  return `/var/tmp/postgres-backup-${createHash('sha256').update(dataDir).digest('hex').slice(0, 12)}`
 }
 
 /** Reads NAME, or the file that NAME_FILE points to (the Docker secrets convention). */

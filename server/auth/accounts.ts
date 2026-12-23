@@ -1,8 +1,9 @@
+import { passwordProblem } from '../../shared/password.ts'
 import type { Db } from '../db/index.ts'
 import { type SecretBox, sha256 } from '../lib/crypto.ts'
 import { AppError } from '../lib/errors.ts'
 import { newCode, newId } from '../lib/ids.ts'
-import { hashPassword, passwordProblem, verifyPassword, wasteTime } from '../lib/password.ts'
+import { hashPassword, verifyPassword, wasteTime } from '../lib/password.ts'
 import { matchTotp, newTotpSecret } from '../lib/totp.ts'
 
 const RECOVERY_CODES = 10

@@ -1,5 +1,7 @@
 import { createServer } from 'node:http'
 import { join } from 'node:path'
+import { text } from 'node:stream/consumers'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { startTestApp, type TestApp } from '../helpers/app.ts'
 import { fillDemo } from '../helpers/demo.ts'
 import { startPostgres } from '../helpers/postgres.ts'
@@ -24,11 +26,31 @@ await fillDemo(await start({ PORT: '4180' }), postgres)
 
 let databases = 0
 const control = createServer(async (request, response) => {
+  // Holds a table of a database, or lets go of it, so that a test can look at a backup that has to wait.
+  if (request.url === '/lock') {
+    const name = await text(request)
+    void postgres
+      .sql(
+        `SET application_name = 'lock on ${name}'; BEGIN; LOCK TABLE public.things; SELECT pg_sleep(60);`,
+        name,
+      )
+      .catch(() => {})
+    const held = `SELECT count(*) FROM pg_stat_activity WHERE application_name = 'lock on ${name}' AND wait_event = 'PgSleep';`
+    while ((await postgres.sql(held)) === '0') await sleep(50)
+    return response.end(name)
+  }
+  if (request.url === '/unlock') {
+    const name = await text(request)
+    await postgres.sql(
+      `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'lock on ${name}';`,
+    )
+    return response.end()
+  }
   if (request.url !== '/fresh') return response.end('ready')
   const app = await start({ APP_BASE_PATH: '/tools/backup' })
   const target = await postgres.createDatabase(
     `fresh_${++databases}`,
-    'CREATE TABLE things AS SELECT 1 AS id;',
+    'SET ROLE app; CREATE TABLE things AS SELECT 1 AS id;',
   )
   response.end(JSON.stringify({ url: app.url, code: app.setupCode.value, target }))
 })

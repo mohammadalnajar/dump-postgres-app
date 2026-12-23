@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Transform, type TransformCallback } from 'node:stream'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { type ArchiveSource, openArchive, openSql } from './archive.ts'
 import { baseEnv, type PgEnv, quoteIdent } from './connection.ts'
 import { runSql } from './probe.ts'
@@ -167,6 +168,33 @@ export async function addExtensions(
 
 export async function listSchemas(tools: PgTools, env: PgEnv, signal?: AbortSignal): Promise<string[]> {
   return JSON.parse(await runSql(tools, env, 'SELECT json_agg(nspname) FROM pg_namespace;', { signal }))
+}
+
+const TABLE_IDS_SQL = `
+SELECT json_build_object(
+  'busy', EXISTS (
+    SELECT 1 FROM pg_stat_activity
+    WHERE application_name = current_setting('application_name') AND pid <> pg_backend_pid()
+  ),
+  'ids', (
+    SELECT count(*) || ' ' || coalesce(sum(c.oid::bigint), 0)
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r', 'p') AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
+  )
+);`
+
+/**
+ * Stands for the tables that exist now. A restore that replaces a database makes
+ * them all anew, so this shows whether one that was cut off went through after
+ * all. It waits until the server is done with other sessions of the same name.
+ */
+export async function tableIds(tools: PgTools, env: PgEnv): Promise<string> {
+  for (let attempt = 1; attempt <= 20; attempt++) {
+    const { busy, ids } = JSON.parse(await runSql(tools, env, TABLE_IDS_SQL, { timeoutMs: 15_000 }))
+    if (!busy) return ids
+    await sleep(500)
+  }
+  throw new Error('The server is still busy with it.')
 }
 
 /**

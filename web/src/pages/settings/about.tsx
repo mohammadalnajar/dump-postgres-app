@@ -40,7 +40,7 @@ function Content({ system }: { system: SystemInfo }) {
             ],
             [
               'Backup folder',
-              <span key="dir" className="font-mono text-sm break-all">
+              <span key="dir" className="font-mono text-sm">
                 {system.backupDir}
               </span>,
             ],

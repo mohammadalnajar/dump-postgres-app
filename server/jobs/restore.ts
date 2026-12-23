@@ -15,6 +15,7 @@ import {
   listSchemas,
   readToc,
   restoreArchive,
+  tableIds,
   trimToc,
 } from '../pg/restore.ts'
 import { readErrors } from '../pg/restore-errors.ts'
@@ -146,13 +147,25 @@ async function replace(work: Work, ownership: boolean, safetyBackup: boolean): P
     await addExtensions(tools, env, work.scan.extensions, job.signal)
     const schemas = await listSchemas(tools, env, job.signal)
     const toc = trimToc(await readToc(work.source, tools, job.signal), { extensions: true, schemas })
+    const own = { ...env, PGAPPNAME: `Postgres Backup ${job.run.id}` }
+    const before = await tableIds(tools, own)
     try {
-      await run(work, env, { ownership, atomic: true, replace: true, toc })
+      await run(work, own, { ownership, atomic: true, replace: true, toc })
+      await analyze(work, own)
     } catch (error) {
-      job.log('Nothing was changed: the whole restore was undone.')
+      // When it is stopped at the very end, the new contents can be in place already.
+      const after = await tableIds(tools, own).catch(() => null)
+      if (after !== null && after !== before) {
+        job.warn('This was stopped when the new contents were already in place.')
+        return
+      }
+      job.log(
+        after === null
+          ? 'The database did not answer afterwards. It has either all of the new contents or all of the old ones.'
+          : 'Nothing was changed: the whole restore was undone.',
+      )
       throw error
     }
-    await analyze(work, env)
     say(`Replaced ${contents(work.scan)} in ${formatDuration(Date.now() - startedAt)}.`)
   })
   const saved = safety ? ' The contents from before are in the list of backups.' : ''

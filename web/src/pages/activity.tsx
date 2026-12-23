@@ -129,11 +129,11 @@ function Change({ entry }: { entry: AuditEntry }) {
     <li className="flex flex-wrap items-baseline justify-between gap-x-6 px-4 py-3">
       <div className="min-w-0 flex-1 basis-72">
         <p className="font-semibold">{AUDIT[entry.action] ?? entry.action}</p>
-        {about && <p className="break-words">{about}</p>}
+        {about && <p>{about}</p>}
       </div>
       <p className="text-muted sm:text-right">
         <At at={entry.at} />
-        <span className="block break-words">
+        <span className="block">
           {entry.actor}
           {entry.ip && `, from ${entry.ip}`}
         </span>

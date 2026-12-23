@@ -1,6 +1,15 @@
 import type { ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chownSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chownSync,
+  globSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { statfs } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -83,7 +92,9 @@ export async function testRestore(toolbox: Toolbox, dir: string, request: TestRe
     )
   }
 
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  if (!isOurs(dir)) {
+    return skip(`The folder ${dir} belongs to another user of this machine. Set SANDBOX_DIR to another one.`)
+  }
   const needed = (request.databaseBytes ?? request.fileBytes * 6) * 1.5 + MARGIN
   const disk = await statfs(dir)
   const free = disk.bavail * disk.bsize
@@ -99,6 +110,16 @@ export async function testRestore(toolbox: Toolbox, dir: string, request: TestRe
   } finally {
     await server.stop()
   }
+}
+
+/**
+ * The folder may be in a place where every user of the machine can write. One
+ * that somebody else put there, or a link to elsewhere, must not be used.
+ */
+function isOurs(dir: string): boolean {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const { uid } = lstatSync(dir)
+  return uid === process.getuid?.() || uid === unprivilegedUser()?.uid
 }
 
 const skip = (message: string): TestOutcome => ({ outcome: 'skipped', message, notes: [] })

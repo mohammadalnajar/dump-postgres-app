@@ -1,7 +1,7 @@
 import { Check, Copy } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { formatRelative } from '../../../shared/format.ts'
-import { formatTime, useNow } from '../lib/time.ts'
+import { formatTime, type TimeStyle, useNow } from '../lib/time.ts'
 import { IconButton } from './button.tsx'
 
 /** "3 h ago", with the exact time for those who want to know. */
@@ -14,7 +14,7 @@ export function Ago({ at }: { at: number }) {
   )
 }
 
-export function At({ at, style = 'long' }: { at: number; style?: 'short' | 'long' }) {
+export function At({ at, style = 'long' }: { at: number; style?: TimeStyle }) {
   return (
     <time dateTime={new Date(at).toISOString()} title={formatTime(at, 'exact')}>
       {formatTime(at, style)}
@@ -65,7 +65,7 @@ async function copyText(text: string): Promise<boolean> {
 export function Code({ text, label }: { text: string; label: string }) {
   return (
     <div className="flex items-start gap-1 rounded-lg bg-sunken py-0.5 pr-0.5 pl-3">
-      <pre className="min-w-0 flex-1 overflow-x-auto py-2.5 font-mono text-sm break-words whitespace-pre-wrap">
+      <pre className="min-w-0 flex-1 overflow-x-auto py-2.5 font-mono text-sm whitespace-pre-wrap">
         {text}
       </pre>
       <CopyButton text={text} label={label} />
@@ -85,7 +85,7 @@ export function Facts({ items }: { items: (readonly [string, ReactNode] | null |
             className="grid border-t border-line py-2.5 first:border-t-0 sm:col-span-2 sm:grid-cols-subgrid"
           >
             <dt className="text-muted">{name}</dt>
-            <dd className="min-w-0 break-words">{value}</dd>
+            <dd className="min-w-0">{value}</dd>
           </div>
         ))}
     </dl>

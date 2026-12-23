@@ -47,17 +47,23 @@ const SSL: { value: SslMode; label: string }[] = [
 /** Fills the form from what a hosting dashboard lets people copy. */
 function PasteField({ form }: { form: FormState<Values> }) {
   const [text, setText] = useState('')
-  const [result, setResult] = useState<'none' | 'filled' | 'unreadable'>('none')
+  const [result, setResult] = useState('')
   const read = (value: string) => {
     const found = parseConnectionString(value)
     if (!found) {
       setText(value)
-      setResult(value.trim().length > 12 ? 'unreadable' : 'none')
+      setResult(
+        value.trim() && 'This does not look like a connection string. Fill in the fields below yourself.',
+      )
       return
     }
     // The password does not stay behind in this visible field.
     setText('')
-    setResult('filled')
+    setResult(
+      found.password
+        ? 'Filled in. Check the fields below.'
+        : 'Filled in, but there was no password in it. Add it below.',
+    )
     form.set({
       ...found,
       password: found.password ?? '',
@@ -74,13 +80,22 @@ function PasteField({ form }: { form: FormState<Values> }) {
         mono
         placeholder="postgres://user:password@host:5432/database"
         value={text}
-        onChange={read}
+        onChange={(value) => {
+          // Pasted text is read at once, typed text when it is finished.
+          if (value.length > text.length + 5) return read(value)
+          setText(value)
+          setResult('')
+        }}
+        onBlur={() => text && read(text)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || !text) return
+          event.preventDefault()
+          read(text)
+        }}
         hint="Copy it from your hosting dashboard or your .env file. The fields below are then filled in for you."
       />
       <p role="status" className="mt-1 font-semibold">
-        {result === 'filled' && 'Filled in. Check the fields below.'}
-        {result === 'unreadable' &&
-          'This does not look like a connection string. Fill in the fields yourself.'}
+        {result}
       </p>
     </div>
   )
@@ -312,7 +327,11 @@ export function FirstDatabase({ children }: { children?: ReactNode }) {
 export function EditDatabasePage() {
   const { id = '' } = useParams()
   const database = useQuery(queries.database(id))
-  return <Load query={database}>{(data) => <EditDatabase key={data.id} database={data} />}</Load>
+  return (
+    <Load form query={database}>
+      {(data) => <EditDatabase key={data.id} database={data} />}
+    </Load>
+  )
 }
 
 function EditDatabase({ database }: { database: Database }) {

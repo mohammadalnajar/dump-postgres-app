@@ -92,6 +92,10 @@
     font-weight: 650;
     text-wrap: balance;
   }
+  /* Names and file paths can be long and without a space. They wrap, instead of making the page wide. */
+  body {
+    overflow-wrap: anywhere;
+  }
   p {
     text-wrap: pretty;
   }
@@ -276,10 +280,10 @@
     background: var(--live-fill);
     border-radius: 1rem;
   }
-  /* The end is not known: the bar breathes instead of guessing. */
+  /* The end is not known: dashes that breathe, because a full bar would say "done". */
   &:indeterminate {
-    background: var(--live-fill);
-    opacity: 0.45;
+    background: repeating-linear-gradient(90deg, var(--live-fill) 0 0.75rem, transparent 0.75rem 1.125rem);
+    opacity: 0.7;
     &::-moz-progress-bar {
       background: transparent;
     }
@@ -301,7 +305,7 @@
   }
   @keyframes breathe {
     from {
-      opacity: 0.2;
+      opacity: 0.25;
     }
   }
   @keyframes rise {

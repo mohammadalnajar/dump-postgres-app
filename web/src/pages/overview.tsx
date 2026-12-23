@@ -143,7 +143,7 @@ function DatabaseLine({ database }: { database: Database }) {
   return (
     <li className="grid gap-x-6 gap-y-3 p-4 sm:p-5 md:grid-cols-[minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,1fr)_22rem_11rem] xl:items-center">
       <div className="min-w-0">
-        <h3 className="text-lg/7 break-words">
+        <h3 className="text-lg/7">
           <Link to={`/databases/${database.id}`} className="rounded no-underline hover:underline">
             {database.name}
           </Link>
@@ -151,7 +151,7 @@ function DatabaseLine({ database }: { database: Database }) {
         <p>
           <StateLabel state={state}>{label}</StateLabel>
         </p>
-        {health.state !== 'protected' && <p className="mt-0.5 break-words text-muted">{health.reason}</p>}
+        {health.state !== 'protected' && <p className="mt-0.5 text-muted">{health.reason}</p>}
       </div>
       <div className="min-w-0 md:col-span-2 xl:col-span-1">
         <Tape days={database.days} />
@@ -183,7 +183,7 @@ function DatabaseLine({ database }: { database: Database }) {
         <Button
           icon={DatabaseBackup}
           className={place}
-          aria-label={`Back up ${database.name} now`}
+          aria-label={`Back up now: ${database.name}`}
           onClick={() => setBackingUp(true)}
         >
           Back up now

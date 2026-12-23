@@ -161,7 +161,7 @@ function ScheduleCard({ schedule }: { schedule: Schedule }) {
     <li className="panel p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0 flex-1 basis-72">
-          <h3 className="text-lg/7 break-words">{schedule.name}</h3>
+          <h3 className="text-lg/7">{schedule.name}</h3>
           <p>
             {describeCron(schedule.cron)}
             <span className="text-muted"> ({schedule.timezone})</span>

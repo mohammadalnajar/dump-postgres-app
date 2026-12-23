@@ -81,7 +81,7 @@ function Content({ run }: { run: RunDetail }) {
         >
           <p>
             {run.kind === 'restore'
-              ? 'What was restored so far is undone. The database stays or becomes what it was before.'
+              ? 'What was restored so far is removed again. A database that existed before keeps the contents it had.'
               : 'It stops at once, and the unfinished file is removed. Your other backups are not touched.'}
           </p>
         </Confirm>
@@ -91,13 +91,12 @@ function Content({ run }: { run: RunDetail }) {
 }
 
 function Timing({ run }: { run: RunDetail }) {
-  const now = useNow()
+  const now = useNow(isActive(run))
   if (!run.startedAt) return <p>Not started yet.</p>
-  const until = run.finishedAt ?? Math.max(now, run.startedAt)
+  const took = run.finishedAt ? run.finishedAt - run.startedAt : Math.max(1000, now - run.startedAt)
   return (
     <p>
-      <At at={run.startedAt} />, {run.finishedAt ? 'took' : 'running for'}{' '}
-      {formatDuration(until - run.startedAt)}.
+      <At at={run.startedAt} />, {run.finishedAt ? 'took' : 'running for'} {formatDuration(took)}.
     </p>
   )
 }
@@ -129,7 +128,7 @@ function Log({ run }: { run: RunDetail }) {
           follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40
         }}
       >
-        <pre className="font-mono text-sm break-words whitespace-pre-wrap">{log}</pre>
+        <pre className="font-mono text-sm whitespace-pre-wrap">{log}</pre>
       </section>
     </Section>
   )

@@ -64,7 +64,7 @@ export function EditSchedulePage() {
   return (
     <Load query={database}>
       {(data) => (
-        <Load query={schedules}>
+        <Load form query={schedules}>
           {(list) => {
             const schedule = list.find((each) => each.id === scheduleId)
             return schedule ? (

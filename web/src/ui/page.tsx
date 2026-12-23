@@ -1,5 +1,5 @@
 import { ArrowLeft, RotateCw } from 'lucide-react'
-import { type ReactNode, useEffect, useRef } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { type ApiError, toApiError } from '../lib/api.ts'
 import { settings } from '../lib/settings.ts'
@@ -44,7 +44,7 @@ export function Page({
       )}
       <header className="mb-6 flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
         <div className="min-w-0 max-w-full">
-          <h1 ref={ref} tabIndex={-1} className="text-[1.75rem]/9 break-words">
+          <h1 ref={ref} tabIndex={-1} className="text-[1.75rem]/9">
             {heading ?? title}
           </h1>
           {lead && <div className="mt-1.5 max-w-[65ch] text-muted">{lead}</div>}
@@ -127,15 +127,22 @@ export function Problem({ error, title, retry }: { error: unknown; title?: strin
 export function Load<T>({
   query,
   children,
+  form = false,
   problem = (content) => content,
 }: {
-  query: { data: T | undefined; error: unknown; refetch: () => unknown }
+  query: { data: T | undefined; error: unknown; isFetching: boolean; refetch: () => unknown }
   children: (data: T) => ReactNode
+  /** A form must start with what is saved now. Starting with older data would save that again. */
+  form?: boolean
   /** Puts a frame around the message when loading failed. */
   problem?: (content: ReactNode) => ReactNode
 }) {
-  if (query.data !== undefined) return children(query.data)
-  if (query.error) return problem(<Problem error={query.error} retry={() => query.refetch()} />)
+  const [started, setStarted] = useState(!form)
+  const current = query.data !== undefined && !query.isFetching && !query.error
+  if (!started && current) setStarted(true)
+  if (query.data !== undefined && (started || current)) return children(query.data)
+  if (query.error && !query.isFetching)
+    return problem(<Problem error={query.error} retry={() => query.refetch()} />)
   return problem(<Loading />)
 }
 

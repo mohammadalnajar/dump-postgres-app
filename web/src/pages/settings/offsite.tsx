@@ -23,7 +23,7 @@ export function OffsitePage() {
       lead="A copy in another place survives when this server is lost, stolen or encrypted by an attacker. Any storage service that speaks the S3 language works."
       back={BACK}
     >
-      <Load query={saved}>
+      <Load form query={saved}>
         {({ offsite }) => (
           <>
             <OffsiteForm saved={offsite} />

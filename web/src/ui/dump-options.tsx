@@ -193,7 +193,7 @@ function NameList({
               key={name}
               className="flex min-h-11 max-w-full items-center rounded-lg border border-line bg-sunken pl-3 font-mono text-sm"
             >
-              <span className="min-w-0 break-all">{name}</span>
+              <span className="min-w-0">{name}</span>
               <button
                 type="button"
                 aria-label={`Remove ${name}`}

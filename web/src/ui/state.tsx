@@ -61,7 +61,7 @@ export function Notice({
   return (
     <div role={role} className={`flex flex-wrap items-start gap-x-3 gap-y-2 rounded-xl p-4 ${SOFT[state]}`}>
       <StateIcon state={state} className="mt-0.5 size-5" />
-      <div className="min-w-0 flex-1 basis-56 break-words">
+      <div className="min-w-0 flex-1 basis-56">
         {title && <p className="font-semibold">{title}</p>}
         {children}
       </div>

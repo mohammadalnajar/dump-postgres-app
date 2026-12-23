@@ -18,7 +18,7 @@ export function Toasts() {
           className="panel pointer-events-auto flex w-full max-w-md items-center gap-3 py-1.5 pr-1.5 pl-4 shadow-lg"
         >
           <StateIcon state={item.state} />
-          <p className="min-w-0 flex-1 py-1.5 break-words">
+          <p className="min-w-0 flex-1 py-1.5">
             {item.text}{' '}
             {item.link && (
               <Link to={item.link.to} className="link font-semibold" onClick={() => dismiss(item.id)}>

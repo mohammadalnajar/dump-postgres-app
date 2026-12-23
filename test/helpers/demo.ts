@@ -120,13 +120,13 @@ function addHistory(app: TestApp, plan: Plan, real: Backup): void {
       error: failed
         ? JSON.stringify({
             code: 'refused',
-            message: 'Nothing answers at 10.0.4.17, port 5432.',
-            hint: 'Check that PostgreSQL is running, and that the host and port are right.',
+            message: 'Nothing accepts connections at 10.0.4.17:5432.',
+            hint: 'Check the host and port, and that PostgreSQL is running and listens on that address (listen_addresses).',
           } satisfies Run['error'])
         : null,
       ...(failed
         ? {
-            log: '03:00:12  Connecting to 10.0.4.17:5432.\n03:00:13  Nothing answers at 10.0.4.17, port 5432.\n',
+            log: '03:00:12  Connecting to 10.0.4.17:5432.\n03:00:13  Nothing accepts connections at 10.0.4.17:5432.\n',
           }
         : {}),
       created_at: at,

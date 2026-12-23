@@ -31,7 +31,9 @@ export function NotificationsPage() {
       lead="You get a message when a backup fails, when it works again, and when a backup is suspiciously small."
       back={BACK}
     >
-      <Load query={saved}>{({ notifications }) => <NotificationForm saved={notifications} />}</Load>
+      <Load form query={saved}>
+        {({ notifications }) => <NotificationForm saved={notifications} />}
+      </Load>
     </Page>
   )
 }

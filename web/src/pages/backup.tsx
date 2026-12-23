@@ -170,14 +170,14 @@ function Content({ backup }: { backup: Backup }) {
               ],
               [
                 'File',
-                <span key="file" className="font-mono text-sm break-all">
+                <span key="file" className="font-mono text-sm">
                   {backup.path}
                 </span>,
               ],
               backup.sha256 !== null && [
                 'SHA-256',
                 <span key="hash" className="flex items-start gap-1">
-                  <span className="font-mono text-sm break-all">{backup.sha256}</span>
+                  <span className="font-mono text-sm">{backup.sha256}</span>
                   <span className="-my-2">
                     <CopyButton text={backup.sha256} label="Copy the SHA-256" />
                   </span>
@@ -236,9 +236,7 @@ function Trust({ backup }: { backup: Backup }) {
           </summary>
           <ul className="mt-1 list-disc space-y-1 pl-5">
             {detail.notes.map((note) => (
-              <li key={note} className="break-words">
-                {note}
-              </li>
+              <li key={note}>{note}</li>
             ))}
           </ul>
         </details>

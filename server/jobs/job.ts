@@ -76,7 +76,8 @@ export class Job {
       if (step.detail) this.#log.add(step.detail)
       return result
     } catch (error) {
-      step.status = 'failed'
+      if (error instanceof Cancelled) Object.assign(step, { status: 'skipped', detail: 'Stopped.' })
+      else step.status = 'failed'
       throw error
     } finally {
       step.finishedAt = Date.now()

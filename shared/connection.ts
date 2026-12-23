@@ -10,39 +10,71 @@ export interface ParsedConnection {
 }
 
 /**
- * Reads what people copy from a hosting dashboard or a .env file:
- * postgres://user:pass@host:5432/db?sslmode=require, with or without
- * `DATABASE_URL=` or `psql` in front, or the "host=… user=…" form.
+ * Reads what people copy from a hosting dashboard or a .env file: a
+ * postgres://user:password@host:5432/database address, with or without
+ * `DATABASE_URL=` or `psql` around it, or the "host=… user=…" form.
  */
 export function parseConnectionString(text: string): ParsedConnection | null {
-  const value = text
-    .trim()
-    .replace(/^(export\s+)?[A-Z][A-Z0-9_]*\s*=\s*/, '')
-    .replace(/^psql\s+/, '')
-    .trim()
-    .replace(/^(['"])(.*)\1$/s, '$2')
-  if (/^postgres(ql)?(\+\w+)?:\/\//i.test(value)) return parseUrl(value)
-  if (/(^|\s)host\s*=/.test(value)) return parseKeywords(value)
+  const found = /(.?)(?:jdbc:)?postgres(?:ql)?(?:\+\w+)?:\/\/(.*)$/is.exec(text.trim())
+  if (!found) return /(^|\s)host\s*=/.test(text) ? parseKeywords(text) : null
+  const [, before = '', rest = ''] = found
+  const quote = /['"]/.test(before) ? rest.lastIndexOf(before) : -1
+  return parseAddress(quote === -1 ? rest : rest.slice(0, quote))
+}
+
+const HOST = String.raw`(?:\[[0-9a-f:.]+\]|[\w.%-]+)(?::\d*)?`
+/** host:port,host:port/database?setting=value, and then anything after a space. */
+const PLACE = new RegExp(
+  String.raw`^(?<host>${HOST})?(?:,${HOST})*(?:/(?<dbname>[^?#@\s]*))?(?:\?(?<query>[^#\s]*))?(?:\s.*)?$`,
+  'is',
+)
+
+/**
+ * The characters / ? # @ in a password should be written as %2F and so on, but
+ * in practice they often are not. The official reading comes first. When it
+ * makes no sense, the last @ is taken as the end of the password.
+ */
+function parseAddress(rest: string): ParsedConnection | null {
+  const end = rest.search(/[/?#]/)
+  const official = (end === -1 ? rest : rest.slice(0, end)).lastIndexOf('@')
+  for (const at of new Set([official, rest.lastIndexOf('@')])) {
+    const place = PLACE.exec(rest.slice(at + 1))?.groups
+    if (!place) continue
+    const settings = new Map(
+      (place.query ?? '').split('&').map((pair) => {
+        const [key = '', ...value] = pair.split('=')
+        return [decode(key).toLowerCase(), decode(value.join('='))]
+      }),
+    )
+    const [user = '', ...password] = rest.slice(0, Math.max(at, 0)).split(':')
+    const [, host = '', port] = /^(.*?)(?::(\d*))?$/.exec(place.host?.replace(/^\[(.*)\]/, '$1') ?? '') ?? []
+    const username = decode(user) || settings.get('user') || ''
+    const server = settings.get('host') || decode(host)
+    if (!server) continue
+    return {
+      host: server,
+      port: Number(port || settings.get('port')) || 5432,
+      dbname: decode(place.dbname ?? '') || settings.get('dbname') || username,
+      username,
+      password: realPassword(decode(password.join(':')) || settings.get('password')),
+      sslMode: toSslMode(settings.get('sslmode')),
+    }
+  }
   return null
 }
 
-function parseUrl(value: string): ParsedConnection | null {
+/** A % that does not belong to a code shows that the text was never encoded. */
+function decode(text: string): string {
   try {
-    // "http" makes the URL parser split user, password, host and port the way we need.
-    const url = new URL(value.replace(/^[\w+]+:/i, 'http:'))
-    const host = decodeURIComponent(url.hostname.replace(/^\[(.*)\]$/, '$1'))
-    return {
-      host: url.searchParams.get('host') ?? host,
-      port: Number(url.port || url.searchParams.get('port') || 5432) || 5432,
-      dbname: decodeURIComponent(url.pathname.slice(1)) || decodeURIComponent(url.username),
-      username: decodeURIComponent(url.username),
-      password: url.password ? decodeURIComponent(url.password) : undefined,
-      sslMode: toSslMode(url.searchParams.get('sslmode')),
-    }
+    return decodeURIComponent(text)
   } catch {
-    return null
+    return text
   }
 }
+
+/** Dashboards put [YOUR-PASSWORD] or ******** where the password belongs. */
+const realPassword = (text: string | undefined): string | undefined =>
+  !text || /^(\[.*password.*\]|<.*password.*>|\*{3,}|•{3,})$/i.test(text) ? undefined : text
 
 function parseKeywords(value: string): ParsedConnection | null {
   const found: Record<string, string> = {}
@@ -56,7 +88,7 @@ function parseKeywords(value: string): ParsedConnection | null {
     port: Number(found.port ?? 5432) || 5432,
     dbname: found.dbname ?? username,
     username,
-    password: found.password,
+    password: realPassword(found.password),
     sslMode: toSslMode(found.sslmode),
   }
 }

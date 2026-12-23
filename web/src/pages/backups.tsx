@@ -111,17 +111,20 @@ export function BackupTable({
   hideDatabase?: boolean
 }) {
   return (
-    <table className="panel block w-full text-left md:table md:border-separate md:border-spacing-0">
+    <table className="panel block w-full text-left md:table md:table-fixed md:border-separate md:border-spacing-0">
       <thead className="sr-only md:not-sr-only md:table-header-group">
         <tr className="text-muted md:*:px-4 md:*:py-2.5 md:*:font-normal">
-          <th scope="col">Made</th>
+          <th scope="col" className="md:w-[28%]">
+            Made
+          </th>
           {!hideDatabase && <th scope="col">Database</th>}
-          <th scope="col">Check</th>
-          <th scope="col">Where</th>
-          <th scope="col" className="md:text-right">
+          <th scope="col" className="md:w-[27%]">
+            State
+          </th>
+          <th scope="col" className="md:w-[15%] md:text-right">
             Size
           </th>
-          <th scope="col">
+          <th scope="col" className="md:w-19">
             <span className="sr-only">Download</span>
           </th>
         </tr>
@@ -146,7 +149,7 @@ function BackupRow({ backup, hideDatabase }: { backup: Backup; hideDatabase: boo
           to={`/backups/${backup.id}`}
           className="rounded font-semibold no-underline after:absolute after:inset-0 hover:underline"
         >
-          <At at={backup.createdAt} />
+          <At at={backup.createdAt} style="list" />
         </Link>
         <span className="flex items-center gap-1.5 text-muted">
           <Ago at={backup.createdAt} />
@@ -156,17 +159,17 @@ function BackupRow({ backup, hideDatabase }: { backup: Backup; hideDatabase: boo
             </span>
           )}
         </span>
-        {backup.note && <span className="line-clamp-2 max-w-[40ch] break-words">{backup.note}</span>}
+        {backup.note && <span className="line-clamp-2 max-w-[40ch]">{backup.note}</span>}
       </td>
-      {!hideDatabase && <td className="order-3 col-span-2 min-w-0 break-words">{backup.databaseName}</td>}
+      {!hideDatabase && <td className="order-3 col-span-2 min-w-0">{backup.databaseName}</td>}
       <td className="order-4">
         <StateLabel state={check.state}>{check.label}</StateLabel>
-      </td>
-      {/* On a phone the usual place is left out, so that the unusual ones stand out. */}
-      <td
-        className={`order-6 col-span-2 ${place.state === 'bad' ? 'font-semibold text-bad' : ''} ${backup.local && !backup.offsiteAt ? 'max-md:sr-only' : ''}`}
-      >
-        {place.label}
+        {/* On a phone the usual place is left out, so that the unusual ones stand out. */}
+        <span
+          className={`block ${place.state === 'bad' ? 'font-semibold text-bad' : 'text-muted'} ${backup.local && !backup.offsiteAt ? 'max-md:sr-only' : ''}`}
+        >
+          {place.label}
+        </span>
       </td>
       <td className="order-5 text-right whitespace-nowrap tabular-nums">{formatBytes(backup.sizeBytes)}</td>
       <td className="order-2 text-right">

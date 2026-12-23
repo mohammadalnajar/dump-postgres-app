@@ -5,7 +5,7 @@ import { Link, type LinkProps } from 'react-router'
 export type Look = 'primary' | 'secondary' | 'quiet' | 'danger'
 
 const BASE =
-  'inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-center font-semibold no-underline transition-colors aria-disabled:opacity-60 disabled:opacity-60'
+  'inline-flex min-h-11 max-w-full shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-center font-semibold no-underline transition-colors aria-disabled:opacity-60 disabled:opacity-60'
 const LOOKS: Record<Look, string> = {
   primary: 'bg-ink text-surface hover:bg-ink/85',
   secondary: 'border border-edge bg-surface text-ink hover:bg-sunken',

@@ -73,7 +73,7 @@ function SignedIn() {
             className="flex min-h-11 items-center gap-2.5 rounded-lg font-semibold no-underline lg:px-2"
           >
             <Logo />
-            <span className="min-w-0 break-words">{settings.title}</span>
+            <span className="min-w-0">{settings.title}</span>
           </NavLink>
           <nav
             aria-label="Main menu"

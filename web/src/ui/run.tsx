@@ -20,8 +20,9 @@ export function RunLine({ run }: { run: Run }) {
         >
           {runTitle(run)}
         </Link>
-        <p className="line-clamp-2 break-words text-muted">
-          {run.status === 'succeeded' ? '' : `${label}. `}
+        <p className="line-clamp-2 text-muted">
+          {/* What a stopped run says starts with the same word. */}
+          {run.status === 'succeeded' || run.status === 'cancelled' ? '' : `${label}. `}
           {run.error?.message ?? run.summary ?? (isActive(run) ? currentStep(run) : '')}
         </p>
       </div>
@@ -40,7 +41,7 @@ const currentStep = (run: Run) => {
 
 /** A run that is going on right now, with how far it is. */
 export function LiveRun({ run }: { run: Run }) {
-  const now = useNow()
+  const now = useNow(true)
   const waiting = run.status === 'queued'
   return (
     <div className="panel relative p-4 hover:bg-sunken/60">
@@ -86,7 +87,7 @@ const STEP_WORD: Record<StepStatus, string> = {
 }
 
 export function Steps({ steps, progress }: { steps: RunStep[]; progress: number | null }) {
-  const now = useNow()
+  const now = useNow(steps.some((step) => step.status === 'running'))
   return (
     <ol className="panel divide-y divide-line">
       {steps.map((step) => (
@@ -101,7 +102,7 @@ export function Steps({ steps, progress }: { steps: RunStep[]; progress: number 
               {STEPS[step.key]}
               <span className="sr-only">: {STEP_WORD[step.status]}</span>
             </p>
-            {step.detail && <p className="break-words text-muted">{step.detail}</p>}
+            {step.detail && <p className="text-muted">{step.detail}</p>}
             {step.status === 'running' && (
               <div className="mt-2 max-w-md">
                 <Meter fraction={progress} label={`${STEPS[step.key]}: progress`} />

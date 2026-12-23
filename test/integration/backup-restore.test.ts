@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { DEFAULT_DUMP_OPTIONS } from '../../shared/options.ts'
 import type { DumpOptions } from '../../shared/schemas.ts'
 import type { Backup } from '../../shared/types.ts'
@@ -222,6 +223,57 @@ test('a run can be cancelled, and then leaves nothing behind', async () => {
   assert.deepEqual(left, [])
   await lock
   await pg.sql('DROP TABLE public.held;', 'shop')
+})
+
+test('stopping a restore says what really happened to the database', async () => {
+  // Every row of this table takes a tenth of a second to index, and again to analyze.
+  const target = await pg.createDatabase(
+    'slow',
+    `SET ROLE app;
+     CREATE FUNCTION slow(int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS
+       $$ BEGIN PERFORM pg_sleep(0.1); RETURN $1; END $$;
+     CREATE TABLE numbers AS SELECT generate_series(1, 15) AS id;
+     CREATE INDEX ON numbers (slow(id));`,
+  )
+  const { id } = (await client.post('/api/databases', connection(target))).body
+  const backup = await client.finished(
+    await client.post(`/api/databases/${id}/backup`, {
+      options: DEFAULT_DUMP_OPTIONS,
+      testRestore: false,
+      offsite: false,
+    }),
+  )
+  const table = () => pg.sql("SELECT 'public.numbers'::regclass::oid;", 'slow')
+  const before = await table()
+  const replace = async (stopWhen: () => Promise<unknown>) => {
+    const started = await client.post(`/api/backups/${backup.backupId}/restore`, {
+      mode: 'replace',
+      databaseId: id,
+      confirm: 'slow',
+      ownership: true,
+      safetyBackup: false,
+    })
+    await stopWhen()
+    assert.equal((await client.post(`/api/runs/${started.body.id}/cancel`)).status, 200)
+    return client.finished(started)
+  }
+
+  const halfway = await replace(async () => {
+    const indexing =
+      "SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'CREATE INDEX%' AND datname = 'slow';"
+    while ((await pg.sql(indexing)) === '0') await sleep(50)
+  })
+  assert.equal(halfway.status, 'cancelled', halfway.log)
+  assert.match(halfway.log, /Nothing was changed: the whole restore was undone\./)
+  assert.equal(halfway.steps.at(-1)?.status, 'skipped', 'stopping is not a failure')
+  assert.equal(await table(), before)
+
+  const tooLate = await replace(async () => {
+    while ((await table()) === before) await sleep(50)
+  })
+  assert.equal(tooLate.status, 'warning', tooLate.log)
+  assert.equal(tooLate.summary, 'This was stopped when the new contents were already in place.')
+  assert.equal(await pg.sql('SELECT count(*) FROM public.numbers;', 'slow'), '15')
 })
 
 test('names with quotes, spaces and options in them stay names', async () => {

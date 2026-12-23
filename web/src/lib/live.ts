@@ -54,7 +54,8 @@ export function useLiveUpdates(): void {
       const { run } = event
       const isNew = !putRun(run)
       if (isNew || !isActive(run)) refresh(['runs', 'overview'])
-      if (!isActive(run) && run.actor) toast(runOutcome(run))
+      const watching = location.pathname.endsWith(`/activity/${run.id}`)
+      if (!isActive(run) && run.actor && !watching) toast(runOutcome(run))
     }
 
     /** Updates the run wherever it is shown. Returns false when no list knows it yet. */

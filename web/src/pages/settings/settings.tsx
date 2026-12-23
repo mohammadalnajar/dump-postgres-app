@@ -29,7 +29,7 @@ export function SettingsPage() {
                   <Icon aria-hidden className="size-5 shrink-0 text-muted" />
                   <span className="min-w-0 flex-1">
                     <span className="block font-semibold">{label}</span>
-                    <span className="block break-words text-muted">{state}</span>
+                    <span className="block text-muted">{state}</span>
                   </span>
                   <ChevronRight aria-hidden className="size-5 shrink-0 text-muted" />
                 </Link>
