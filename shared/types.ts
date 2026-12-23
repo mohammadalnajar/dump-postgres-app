@@ -2,21 +2,12 @@ import type { DumpOptions, RetentionPolicy, SslMode } from './schemas.ts'
 
 /** What the server sends to the browser. All times are milliseconds since 1970. */
 
-export type RunKind = 'backup' | 'verify' | 'restore'
+export type RunKind = 'backup' | 'verify' | 'restore' | 'copy'
 export type RunStatus = 'queued' | 'running' | 'succeeded' | 'warning' | 'failed' | 'cancelled'
 export type RunTrigger = 'manual' | 'schedule' | 'catch-up' | 'retry' | 'before-restore'
 
 export type StepKey =
-  | 'connect'
-  | 'dump'
-  | 'check'
-  | 'test'
-  | 'offsite'
-  | 'clean'
-  | 'fetch'
-  | 'safety'
-  | 'create'
-  | 'restore'
+  'connect' | 'dump' | 'check' | 'test' | 'offsite' | 'clean' | 'fetch' | 'safety' | 'create' | 'restore'
 export type StepStatus = 'pending' | 'running' | 'done' | 'warning' | 'failed' | 'skipped'
 
 export interface RunStep {
@@ -73,6 +64,7 @@ export interface VerificationDetail {
 
 export interface BackupContents {
   tables: number
+  rows: number | null
   extensions: string[]
   /** Exact selection that was made, for display. */
   options?: DumpOptions
@@ -85,6 +77,7 @@ export interface Backup {
   scheduleId: string | null
   scheduleName: string | null
   runId: string | null
+  /** Made by this app, taken over from version 1, or found in the backup folder. */
   origin: 'app' | 'v1' | 'found'
   filename: string
   path: string
@@ -168,8 +161,14 @@ export interface Overview {
   backupCount: number
   backupBytes: number
   disk: { free: number; total: number } | null
-  /** Things to set up that make the backups safer. */
-  advice: { twoFactor: boolean; notifications: boolean; offsite: boolean; encryption: boolean }
+  /** Things that are set up already; the others are suggested to make the backups safer. */
+  setUp: {
+    twoFactor: boolean
+    notifications: boolean
+    offsite: boolean
+    encryption: boolean
+    testRestore: boolean
+  }
   /** Problems found on the server itself, in plain sentences. */
   problems: string[]
 }

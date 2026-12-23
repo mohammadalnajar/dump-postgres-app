@@ -1,14 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import {
-  chownSync,
-  globSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { chownSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { statfs } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,6 +13,7 @@ import { baseEnv, type PgEnv, quoteIdent } from './connection.ts'
 import { runSql } from './probe.ts'
 import { runPg, startPg } from './process.ts'
 import { restoreArchive } from './restore.ts'
+import { readErrors } from './restore-errors.ts'
 import type { ScanResult } from './sql-scanner.ts'
 import { majorOf, type PgTools, type Toolbox } from './tools.ts'
 
@@ -28,7 +21,14 @@ const START_TIMEOUT = 60_000
 const MARGIN = 200_000_000
 
 export type TestOutcome =
-  | { outcome: 'restorable'; message: string; tables: number; rows: number; serverVersion: string; notes: string[] }
+  | {
+      outcome: 'restorable'
+      message: string
+      tables: number
+      rows: number
+      serverVersion: string
+      notes: string[]
+    }
   | { outcome: 'failed'; message: string; notes: string[] }
   /** Nothing is known to be wrong, but the test could not be done here. */
   | { outcome: 'skipped'; message: string; notes: string[] }
@@ -74,10 +74,13 @@ export async function testRestore(toolbox: Toolbox, dir: string, request: TestRe
   const tools = toolbox.sandbox
   const problem = sandboxProblem(toolbox)
   if (!tools || problem) return skip(problem ?? 'Test restores are not available here.')
-  if (request.contents === 'data') return skip('This backup has data only, so there are no tables to restore it into.')
+  if (request.contents === 'data')
+    return skip('This backup has data only, so there are no tables to restore it into.')
   const source = majorOf(request.serverVersion)
   if (source && source > tools.major) {
-    return skip(`The test server is PostgreSQL ${tools.major}, older than the PostgreSQL ${source} this backup comes from.`)
+    return skip(
+      `The test server is PostgreSQL ${tools.major}, older than the PostgreSQL ${source} this backup comes from.`,
+    )
   }
 
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -85,7 +88,9 @@ export async function testRestore(toolbox: Toolbox, dir: string, request: TestRe
   const disk = await statfs(dir)
   const free = disk.bavail * disk.bsize
   if (free < needed) {
-    return skip(`A test restore needs about ${formatBytes(needed)} of disk space, and ${formatBytes(free)} is free.`)
+    return skip(
+      `A test restore needs about ${formatBytes(needed)} of disk space, and ${formatBytes(free)} is free.`,
+    )
   }
 
   const server = await Sandbox.start(tools, dir, request)
@@ -218,9 +223,14 @@ class Sandbox {
       rmSync(sockets, { recursive: true, force: true })
       signal?.throwIfAborted()
       if (error instanceof AppError) throw error
-      throw new AppError(500, 'sandbox', `The temporary PostgreSQL server did not start: ${(error as Error).message}`, {
-        cause: error,
-      })
+      throw new AppError(
+        500,
+        'sandbox',
+        `The temporary PostgreSQL server did not start: ${(error as Error).message}`,
+        {
+          cause: error,
+        },
+      )
     }
   }
 
@@ -248,7 +258,9 @@ class Sandbox {
         request.onLine?.(line)
       },
     })
-    const { problems, notes, limited } = readErrors(errors, request.partial)
+    const { problems, denied, notes } = readErrors(errors, request.partial)
+    if (denied.length > 0)
+      notes.push(`Skipped ${plural(denied.length, 'statement')} that only an administrator may run.`)
     const counted = JSON.parse(
       await runSql(this.#tools, this.#admin, COUNT_SQL, { signal, timeoutMs: 6 * 3_600_000 }),
     ) as { tables: number; rows: number }
@@ -256,7 +268,9 @@ class Sandbox {
     if (problems.length > 0) {
       const message = `PostgreSQL ${this.#tools.major} reported ${plural(problems.length, 'error')}. The first one: ${problems[0]}`
       // Something that needs an administrator may have caused the rest, so this proves nothing either way.
-      return limited ? { ...skip(`The test could not be completed. ${message}`), notes } : { outcome: 'failed', message, notes }
+      return denied.length > 0
+        ? { ...skip(`The test could not be completed. ${message}`), notes }
+        : { outcome: 'failed', message, notes }
     }
     if (counted.tables !== scan.tables || (scan.rows !== null && counted.rows !== scan.rows)) {
       const inFile = `${plural(scan.tables, 'table')} and ${scan.rows === null ? 'their rows' : plural(scan.rows, 'row')}`
@@ -281,7 +295,9 @@ class Sandbox {
     if (wanted.length === 0) return []
     const available = new Set<string>(
       JSON.parse(
-        await runSql(this.#tools, this.#admin, 'SELECT json_agg(name) FROM pg_available_extensions;', { signal }),
+        await runSql(this.#tools, this.#admin, 'SELECT json_agg(name) FROM pg_available_extensions;', {
+          signal,
+        }),
       ),
     )
     const missing = wanted.filter(({ name }) => !available.has(name)).map(({ name }) => name)
@@ -304,7 +320,9 @@ class Sandbox {
   async stop(): Promise<void> {
     // SIGQUIT stops the server at once. Its data is thrown away, so there is nothing to finish.
     this.#server.kill('SIGQUIT')
-    await Promise.race([this.#ended, sleep(10_000).then(() => this.#server.kill('SIGKILL'))])
+    const force = setTimeout(() => this.#server.kill('SIGKILL'), 10_000)
+    await this.#ended
+    clearTimeout(force)
     rmSync(this.#home, { recursive: true, force: true })
     rmSync(this.#sockets, { recursive: true, force: true })
   }
@@ -374,59 +392,6 @@ async function untilReady(
       await sleep(100)
     }
   }
-}
-
-interface FoundErrors {
-  problems: string[]
-  notes: string[]
-  /** Some statements were refused because they need an administrator. */
-  limited: boolean
-}
-
-/**
- * Sorts the errors of a test restore. A backup of one database refers to things
- * that live outside it, such as roles. Those errors say nothing about the
- * backup, so they become notes; every other error is a real problem.
- */
-export function readErrors(lines: string[], partial: boolean): FoundErrors {
-  const problems: string[] = []
-  const outside: string[] = []
-  const roles = new Set<string>()
-  let skippedForRoles = 0
-  let needAdmin = 0
-  for (const line of lines) {
-    // "ERROR:" comes from the server; a line that starts with "psql: error:" from the program itself.
-    const text = (/ERROR: +(.*)$/.exec(line) ?? /^(?:psql|pg_restore)\S*: error: +(.*)$/.exec(line))?.[1]
-    if (!text) continue
-    const role = /^role "([^"]*)" does not exist/.exec(text)?.[1]
-    if (role !== undefined) {
-      roles.add(role)
-      skippedForRoles++
-    } else if (/^(extension|schema) "[^"]*" already exists|^must be owner of (extension|schema)/.test(text)) {
-      // Created up front by the administrator of the test server.
-    } else if (/superuser|^permission denied to (create|alter|set)|^must be (able to SET ROLE|member of role)|^permission denied for language/i.test(text)) {
-      needAdmin++
-    } else if (partial && text.endsWith(' does not exist')) {
-      outside.push(text)
-    } else {
-      problems.push(text.slice(0, 300))
-    }
-  }
-  const notes: string[] = []
-  if (outside.length > 0) {
-    notes.push(
-      `Skipped ${plural(outside.length, 'statement')} with a reference to something outside the chosen schemas (${outside[0]}).`,
-    )
-  }
-  if (roles.size > 0) {
-    notes.push(
-      `Skipped ${plural(skippedForRoles, 'statement')} about the ${roles.size === 1 ? 'user' : 'users'} ${joinWords([...roles])}. Users are not part of a backup, so create them before a real restore.`,
-    )
-  }
-  if (needAdmin > 0) {
-    notes.push(`Skipped ${plural(needAdmin, 'statement')} that only an administrator may run.`)
-  }
-  return { problems, notes, limited: needAdmin > 0 }
 }
 
 /** PostgreSQL refuses to run as root, so a root-owned app starts it as another user. */

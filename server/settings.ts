@@ -42,7 +42,10 @@ export type StoredOffsite = z.infer<typeof storedOffsite>
 const storedEncryption = z.object({
   enabled: z.boolean().default(false),
   recipient: z.string().nullable().default(null),
+  /** The private key that belongs to the recipient. */
   identity: z.string().nullable().default(null),
+  /** Keys that were used before. They only open old backups. */
+  olderIdentities: z.array(z.string()).default([]),
   keySaved: z.boolean().default(false),
 })
 export type StoredEncryption = z.infer<typeof storedEncryption>
@@ -67,7 +70,9 @@ export class Settings {
 
   get<K extends Key>(key: K): Stored[K] {
     const row = this.#db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key)
-    return SCHEMAS[key].parse(row ? JSON.parse(this.#box.open(row.value, `settings:${key}`)) : {}) as Stored[K]
+    return SCHEMAS[key].parse(
+      row ? JSON.parse(this.#box.open(row.value, `settings:${key}`)) : {},
+    ) as Stored[K]
   }
 
   set<K extends Key>(key: K, value: Stored[K]): void {
@@ -88,6 +93,12 @@ export class Settings {
 
   removeText(key: string): void {
     this.#db.run('DELETE FROM settings WHERE key = ?', key)
+  }
+
+  /** Every key that can open a backup, one per line, or null when there is none. */
+  identities(): string | null {
+    const { identity, olderIdentities } = this.get('encryption')
+    return [identity, ...olderIdentities].filter(Boolean).join('\n') || null
   }
 
   // What the browser may see: whether a secret is set, never the secret itself.

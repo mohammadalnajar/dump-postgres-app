@@ -72,7 +72,9 @@ export const migrations: string[] = [
     next_run_at INTEGER,
     attempt INTEGER NOT NULL DEFAULT 0,
     retry_at INTEGER,
-    alerted INTEGER NOT NULL DEFAULT 0,
+    -- 0: all is well. 1: a warning was sent. 2: a failure was sent.
+    alert_level INTEGER NOT NULL DEFAULT 0,
+    alerted_at INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   ) STRICT;
@@ -81,7 +83,7 @@ export const migrations: string[] = [
   -- What the app did. A run can fail; a failed run never leaves a backup behind.
   CREATE TABLE runs (
     id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('backup', 'verify', 'restore')),
+    kind TEXT NOT NULL CHECK (kind IN ('backup', 'verify', 'restore', 'copy')),
     status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'warning', 'failed', 'cancelled')),
     trigger TEXT NOT NULL,
     actor TEXT,

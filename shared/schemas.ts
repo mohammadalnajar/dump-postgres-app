@@ -168,12 +168,19 @@ export const restoreInput = z.discriminatedUnion('mode', [
     databaseId: z.string().max(40),
     /** The database that will be created on that server. */
     dbname: line('The new database name', 63),
+    /**
+     * Also restore owners, access rights and tablespaces. The server must have
+     * the same users. SQL files always restore what they contain.
+     */
+    ownership: z.boolean(),
   }),
   z.object({
     mode: z.literal('replace'),
     databaseId: z.string().max(40),
     /** Must repeat the database name, so nobody overwrites one by accident. */
     confirm: z.string().max(255),
+    ownership: z.boolean(),
+    /** Back up the current contents first. */
     safetyBackup: z.boolean(),
   }),
 ])
@@ -228,3 +235,11 @@ export const offsiteInput = z.object({
 export type OffsiteInput = z.infer<typeof offsiteInput>
 
 export const encryptionInput = z.object({ enabled: z.boolean() })
+
+/** A recovery key that was saved earlier, to open the backups of a server that was lost. */
+export const recoveryKeyInput = z.object({ key: line('The recovery key', 10_000) })
+
+export const backupDeleteInput = z.object({
+  /** Also delete the off-site copy. */
+  offsite: z.boolean(),
+})

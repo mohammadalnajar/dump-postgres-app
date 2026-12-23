@@ -14,7 +14,15 @@ export async function runSql(
   const { stdout } = await runPg({
     tools,
     program: 'psql',
-    args: ['--no-psqlrc', '--no-align', '--tuples-only', '--quiet', '--no-password', '--set=ON_ERROR_STOP=1', '--file=-'],
+    args: [
+      '--no-psqlrc',
+      '--no-align',
+      '--tuples-only',
+      '--quiet',
+      '--no-password',
+      '--set=ON_ERROR_STOP=1',
+      '--file=-',
+    ],
     env,
     // A database can redefine functions in its own schemas. Only the built-in ones may be called.
     input: `SET search_path = pg_catalog;\n${sql}\n`,

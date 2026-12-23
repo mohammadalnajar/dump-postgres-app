@@ -24,7 +24,8 @@ interface Rule {
 }
 
 const isLocal = (host = '') => /^(localhost|127\.|::1|0\.0\.0\.0)/.test(host)
-const place = (context: ErrorContext) => `${context.host ?? 'the server'}${context.port ? `:${context.port}` : ''}`
+const place = (context: ErrorContext) =>
+  `${context.host ?? 'the server'}${context.port ? `:${context.port}` : ''}`
 
 const LOCALHOST_HINT =
   'This app runs in a container, where “localhost” means the container itself. Use host.docker.internal for a database on the same machine, or the container name for one in another container.'
@@ -60,13 +61,15 @@ const RULES: Rule[] = [
     code: 'timeout',
     test: /timeout expired|Connection timed out|Operation timed out|No route to host|Network is unreachable/,
     message: (_, context) => `There is no answer from ${place(context)}.`,
-    hint: () => 'A firewall usually causes this. Allow the address of this server in your database’s network settings.',
+    hint: () =>
+      'A firewall usually causes this. Allow the address of this server in your database’s network settings.',
   },
   {
     code: 'tls-required',
     test: /no pg_hba\.conf entry for .*(no encryption|SSL off)/,
     message: () => 'The server only accepts encrypted connections.',
-    hint: () => 'Set encryption to “Required” in the connection settings. If it already is, the server does not allow this address or user.',
+    hint: () =>
+      'Set encryption to “Required” in the connection settings. If it already is, the server does not allow this address or user.',
     retry: false,
   },
   {
@@ -94,7 +97,8 @@ const RULES: Rule[] = [
     code: 'pooler',
     test: /unsupported startup parameter|bouncer|Tenant or user not found|prepared statement .* does not exist/i,
     message: () => 'This looks like a connection pooler, not the database itself.',
-    hint: () => 'Backups need a direct connection. Use the direct host and port from your provider’s dashboard.',
+    hint: () =>
+      'Backups need a direct connection. Use the direct host and port from your provider’s dashboard.',
     retry: false,
   },
   {
@@ -108,7 +112,8 @@ const RULES: Rule[] = [
     code: 'create-denied',
     test: /permission denied to create database/,
     message: (_, context) => `The user “${context.username ?? ''}” may not create databases.`,
-    hint: (_, context) => `Run this on the server as an administrator: ALTER ROLE "${context.username ?? 'your_user'}" CREATEDB;`,
+    hint: (_, context) =>
+      `Run this on the server as an administrator: ALTER ROLE "${context.username ?? 'your_user'}" CREATEDB;`,
     retry: false,
   },
   {
@@ -119,17 +124,64 @@ const RULES: Rule[] = [
     retry: false,
   },
   {
+    code: 'depended-on',
+    test: /cannot drop (.+) because other objects depend on it/,
+    message: (found) => `Something in the database that is not in the backup depends on ${found[1]}.`,
+    hint: () => 'Restore into a new database instead.',
+    retry: false,
+  },
+  {
+    code: 'ownership',
+    test: /must be (?:member of role|able to SET ROLE) "([^"]*)"/,
+    message: (found, context) =>
+      `The user “${context.username ?? ''}” may not hand over objects to “${found[1]}”.`,
+    hint: () => 'Restore without owners and access rights, or use a connection with administrator rights.',
+    retry: false,
+  },
+  {
+    code: 'extension-denied',
+    test: /permission denied to create extension "([^"]*)"/,
+    message: (found, context) =>
+      `The user “${context.username ?? ''}” may not add the extension ${found[1]}.`,
+    hint: () => 'Use a connection with administrator rights for this restore.',
+    retry: false,
+  },
+  {
+    code: 'extension-missing',
+    test: /extension "([^"]*)" is not available|could not open extension control file ".*\/([^/"]+)\.control"/,
+    message: (found) =>
+      `The server does not have the extension ${found[1] ?? found[2]}, which the backup needs.`,
+    hint: () => 'Install it on that server first, or restore on a server that has it.',
+    retry: false,
+  },
+  {
+    code: 'tablespace-missing',
+    test: /tablespace "([^"]*)" does not exist/,
+    message: (found) => `The server has no tablespace called “${found[1]}”.`,
+    hint: () => 'Restore without owners and access rights, which also ignores tablespaces.',
+    retry: false,
+  },
+  {
+    code: 'archive-too-new',
+    test: /unsupported version \(([\d.]+)\) in file header/,
+    message: () => 'The backup was written by a newer PostgreSQL than the tools in this app.',
+    hint: () => 'Update this app to a version that supports it.',
+    retry: false,
+  },
+  {
     code: 'role-missing',
     test: /role "([^"]*)" does not exist/,
     message: (found) => `There is no user called “${found[1]}” on this server.`,
-    hint: () => 'Backups of one database do not contain users. Create the user first, or restore without ownership.',
+    hint: () =>
+      'Backups do not contain users. Create the user first, or restore without owners and access rights.',
     retry: false,
   },
   {
     code: 'tls-unavailable',
     test: /server does not support SSL/,
     message: () => 'Encryption is required, but this server does not offer it.',
-    hint: () => 'Turn on SSL on the database server, or set encryption to “Automatic” if the network is private.',
+    hint: () =>
+      'Turn on SSL on the database server, or set encryption to “Automatic” if the network is private.',
     retry: false,
   },
   {
@@ -143,7 +195,8 @@ const RULES: Rule[] = [
   {
     code: 'row-security',
     test: /query would be affected by row-level security policy for table "([^"]*)"/,
-    message: (found) => `Row-level security hides rows of “${found[1]}” from this user, so the backup would be incomplete.`,
+    message: (found) =>
+      `Row-level security hides rows of “${found[1]}” from this user, so the backup would be incomplete.`,
     hint: (_, context) =>
       `Run this on the server as an administrator: ALTER ROLE "${context.username ?? 'your_user'}" BYPASSRLS;`,
     retry: false,
@@ -167,7 +220,8 @@ const RULES: Rule[] = [
     code: 'locked',
     test: /canceling statement due to lock timeout|could not obtain lock on relation/,
     message: () => 'A table stayed locked by something else for more than a minute.',
-    hint: () => 'A migration or a long transaction usually causes this. Try again, or run the backup at a quieter time.',
+    hint: () =>
+      'A migration or a long transaction usually causes this. Try again, or run the backup at a quieter time.',
   },
   {
     code: 'standby-conflict',

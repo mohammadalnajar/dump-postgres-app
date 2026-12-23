@@ -1,10 +1,11 @@
-const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const
+const LEVELS = { debug: 10, info: 20, warn: 30, error: 40, silent: 50 } as const
 export type LogLevel = keyof typeof LEVELS
+export const LOG_LEVELS = Object.keys(LEVELS) as LogLevel[]
 
 let threshold: number = LEVELS.info
 
-export function setLogLevel(level: string | undefined): void {
-  if (level && level in LEVELS) threshold = LEVELS[level as LogLevel]
+export function setLogLevel(level: LogLevel): void {
+  threshold = LEVELS[level]
 }
 
 function write(level: LogLevel, message: string, detail?: Record<string, unknown>): void {

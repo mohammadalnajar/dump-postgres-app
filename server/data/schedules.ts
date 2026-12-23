@@ -1,5 +1,11 @@
 import { cronProblem, nextRuns } from '../../shared/cron.ts'
-import { type DumpOptions, dumpOptions, type RetentionPolicy, retentionPolicy, type ScheduleInput } from '../../shared/schemas.ts'
+import {
+  type DumpOptions,
+  dumpOptions,
+  type RetentionPolicy,
+  retentionPolicy,
+  type ScheduleInput,
+} from '../../shared/schemas.ts'
 import type { Db } from '../db/index.ts'
 import { AppError, notFound } from '../lib/errors.ts'
 import { newId } from '../lib/ids.ts'
@@ -20,7 +26,8 @@ export interface ScheduleRow {
   next_run_at: number | null
   attempt: number
   retry_at: number | null
-  alerted: number
+  alert_level: number
+  alerted_at: number | null
 }
 
 const SELECT = `
@@ -39,7 +46,10 @@ export class Schedules {
   }
 
   forDatabase(databaseId: string): ScheduleRow[] {
-    return this.#db.all<ScheduleRow>(`${SELECT} WHERE database_id = ? ORDER BY schedules.created_at`, databaseId)
+    return this.#db.all<ScheduleRow>(
+      `${SELECT} WHERE database_id = ? ORDER BY schedules.created_at`,
+      databaseId,
+    )
   }
 
   find(id: string): ScheduleRow | undefined {
@@ -99,8 +109,8 @@ export class Schedules {
     this.#db.update('schedules', id, { attempt, retry_at: retryAt })
   }
 
-  setAlerted(id: string, alerted: boolean): void {
-    this.#db.update('schedules', id, { alerted: alerted ? 1 : 0 })
+  setAlert(id: string, level: number, at: number | null): void {
+    this.#db.update('schedules', id, { alert_level: level, alerted_at: at })
   }
 }
 

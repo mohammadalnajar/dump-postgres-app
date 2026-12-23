@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { LOG_LEVELS, type LogLevel } from './lib/log.ts'
 import { passwordProblem } from './lib/password.ts'
 
 export interface Config {
@@ -15,7 +16,7 @@ export interface Config {
   /** How many reverse proxies in front of the app may be believed. 0 = none. */
   trustProxy: number
   timezone: string
-  logLevel: string
+  logLevel: LogLevel
   encryptionKey?: string
   /** An account to create on the first start, when the environment holds a strong password. */
   firstUser?: { username: string; password: string }
@@ -66,7 +67,7 @@ export function loadConfig(env: Env = process.env, root = resolve(import.meta.di
     webDir: resolve(root, text('WEB_DIR') ?? 'dist/web'),
     trustProxy: parseTrustProxy(text('TRUST_PROXY')),
     timezone: validTimezone(text('TZ')) ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC',
-    logLevel: text('LOG_LEVEL') ?? 'info',
+    logLevel: parseLogLevel(text('LOG_LEVEL')),
     encryptionKey: secretFrom(env, 'APP_ENCRYPTION_KEY'),
     firstUser: username && password && !problem ? { username, password } : undefined,
     firstUserProblem: problem,
@@ -110,6 +111,12 @@ function parseTrustProxy(value: string | undefined): number {
   const hops = Number(value)
   if (Number.isInteger(hops) && hops >= 0 && hops <= 10) return hops
   throw new Error('TRUST_PROXY must be true, false, or the number of reverse proxies in front of the app.')
+}
+
+function parseLogLevel(value = 'info'): LogLevel {
+  const level = LOG_LEVELS.find((candidate) => candidate === value.toLowerCase())
+  if (!level) throw new Error(`LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}.`)
+  return level
 }
 
 export function validTimezone(value: string | undefined): string | undefined {

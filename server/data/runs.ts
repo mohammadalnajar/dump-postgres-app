@@ -1,4 +1,13 @@
-import type { Page, Run, RunDetail, RunError, RunKind, RunStatus, RunStep, RunTrigger } from '../../shared/types.ts'
+import type {
+  Page,
+  Run,
+  RunDetail,
+  RunError,
+  RunKind,
+  RunStatus,
+  RunStep,
+  RunTrigger,
+} from '../../shared/types.ts'
 import type { Db } from '../db/index.ts'
 import { notFound } from '../lib/errors.ts'
 import { newId } from '../lib/ids.ts'
@@ -143,8 +152,10 @@ export class Runs {
 
   isBusy(scheduleId: string): boolean {
     return (
-      this.#db.get("SELECT 1 FROM runs WHERE schedule_id = ? AND status IN ('queued', 'running')", scheduleId) !==
-      undefined
+      this.#db.get(
+        "SELECT 1 FROM runs WHERE schedule_id = ? AND status IN ('queued', 'running')",
+        scheduleId,
+      ) !== undefined
     )
   }
 

@@ -80,12 +80,18 @@ export class SqlScanner {
   }
 
   #extension(line: string): void {
-    const found = /^CREATE EXTENSION (?:IF NOT EXISTS )?("(?:[^"]|"")+"|[\w$]+)(?: WITH SCHEMA ("(?:[^"]|"")+"|[\w$]+))?/.exec(line)
+    const found =
+      /^CREATE EXTENSION (?:IF NOT EXISTS )?("(?:[^"]|"")+"|[\w$]+)(?: WITH SCHEMA ("(?:[^"]|"")+"|[\w$]+))?/.exec(
+        line,
+      )
     if (!found) return
     const name = unquote(found[1]!)
-    if (name !== 'plpgsql') this.#result.extensions.push({ name, schema: found[2] ? unquote(found[2]) : null })
+    if (name !== 'plpgsql')
+      this.#result.extensions.push({ name, schema: found[2] ? unquote(found[2]) : null })
   }
 }
 
 const unquote = (name: string) =>
-  name.startsWith('"') ? Buffer.from(name.slice(1, -1).replaceAll('""', '"'), 'latin1').toString('utf8') : name
+  name.startsWith('"')
+    ? Buffer.from(name.slice(1, -1).replaceAll('""', '"'), 'latin1').toString('utf8')
+    : name

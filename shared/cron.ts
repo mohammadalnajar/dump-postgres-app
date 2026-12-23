@@ -45,7 +45,8 @@ export function nextRuns(cron: string, timezone: string, count: number, from = n
 
 export function toCron(schedule: SimpleSchedule): string {
   const { frequency, everyHours, hour, minute, weekdays, monthDay } = schedule
-  if (frequency === 'hourly') return everyHours === 1 ? `${minute} * * * *` : `${minute} */${everyHours} * * *`
+  if (frequency === 'hourly')
+    return everyHours === 1 ? `${minute} * * * *` : `${minute} */${everyHours} * * *`
   if (frequency === 'daily') return `${minute} ${hour} * * *`
   if (frequency === 'weekly') return `${minute} ${hour} * * ${[...weekdays].sort().join(',') || '1'}`
   if (frequency === 'monthly') return `${minute} ${hour} ${monthDay} * *`
@@ -68,7 +69,11 @@ export function fromCron(cron: string): SimpleSchedule {
   simple.minute = Number(minute)
 
   const step = /^\*\/(\d+)$/.exec(hour)
-  if (day === '*' && weekday === '*' && (hour === '*' || (step && [1, 2, 3, 4, 6, 8, 12].includes(Number(step[1]))))) {
+  if (
+    day === '*' &&
+    weekday === '*' &&
+    (hour === '*' || (step && [1, 2, 3, 4, 6, 8, 12].includes(Number(step[1]))))
+  ) {
     return { ...simple, frequency: 'hourly', everyHours: step ? Number(step[1]) : 1 }
   }
   if (!within(hour, 0, 23)) return simple

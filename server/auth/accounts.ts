@@ -28,6 +28,10 @@ export class Accounts {
     return this.#db.get('SELECT 1 FROM users LIMIT 1') !== undefined
   }
 
+  first(): User | undefined {
+    return this.#db.get<User>('SELECT * FROM users ORDER BY created_at LIMIT 1')
+  }
+
   byId(id: string): User | undefined {
     return this.#db.get<User>('SELECT * FROM users WHERE id = ?', id)
   }
@@ -44,7 +48,8 @@ export class Accounts {
     const id = newId('usr')
     const now = Date.now()
     this.#db.tx(() => {
-      if (this.any()) throw new AppError(409, 'already-set-up', 'This app has already been set up. Sign in instead.')
+      if (this.any())
+        throw new AppError(409, 'already-set-up', 'This app has already been set up. Sign in instead.')
       this.#db.insert('users', {
         id,
         username,
@@ -82,8 +87,12 @@ export class Accounts {
 
   /** Turns two-factor on and returns fresh recovery codes, or null when the code is wrong. */
   confirmTotp(user: User, code: string): string[] | null {
-    const row = this.#db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', `totp-pending:${user.id}`)
-    if (!row) throw new AppError(409, 'no-enrolment', 'Start again: the setup of two-factor sign-in has expired.')
+    const row = this.#db.get<{ value: string }>(
+      'SELECT value FROM settings WHERE key = ?',
+      `totp-pending:${user.id}`,
+    )
+    if (!row)
+      throw new AppError(409, 'no-enrolment', 'Start again: the setup of two-factor sign-in has expired.')
     const step = matchTotp(this.#box.open(row.value, `user:${user.id}:totp`), code, 0)
     if (step === null) return null
     return this.#db.tx(() => {
@@ -135,7 +144,8 @@ export class Accounts {
   }
 
   recoveryCodesLeft(user: User): number {
-    return this.#db.get<{ n: number }>('SELECT count(*) AS n FROM recovery_codes WHERE user_id = ?', user.id)!.n
+    return this.#db.get<{ n: number }>('SELECT count(*) AS n FROM recovery_codes WHERE user_id = ?', user.id)!
+      .n
   }
 }
 

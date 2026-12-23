@@ -65,7 +65,8 @@ export class Databases {
     this.#nameIsFree(input.name, id)
     // A saved password belongs to the server it was entered for. Sending it to
     // another host would let anyone with a session read it there.
-    const moved = before.host !== input.host || before.port !== input.port || before.username !== input.username
+    const moved =
+      before.host !== input.host || before.port !== input.port || before.username !== input.username
     if (moved && before.password && input.password === undefined) throw passwordAgain()
     this.#db.update('databases', id, {
       ...this.#columns(input),

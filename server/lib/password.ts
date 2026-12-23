@@ -1,4 +1,5 @@
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { AppError } from './errors.ts'
 
 // OWASP's recommended scrypt setting with 64 MB: slow for an attacker, about 0.2 s here.
 const LOG_N = 16
@@ -8,11 +9,18 @@ const KEY_BYTES = 32
 
 export const MIN_PASSWORD_LENGTH = 12
 
+const LONGEST_QUEUE = 20
+
 let queue: Promise<unknown> = Promise.resolve()
+let waiting = 0
 
 /** Hashing costs 64 MB, so it runs one at a time: a flood of logins cannot exhaust memory. */
 function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
-  const result = queue.then(job, job)
+  if (waiting >= LONGEST_QUEUE) {
+    throw new AppError(503, 'busy', 'Too many people are signing in at the same time. Try again in a moment.')
+  }
+  waiting++
+  const result = queue.then(job, job).finally(() => waiting--)
   queue = result.catch(() => {})
   return result
 }
@@ -29,7 +37,9 @@ function derive(password: string, salt: Buffer, logN: number, r: number, p: numb
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16)
   const key = await oneAtATime(() => derive(password, salt, LOG_N, BLOCK_SIZE, PARALLEL))
-  return ['scrypt', LOG_N, BLOCK_SIZE, PARALLEL, salt.toString('base64url'), key.toString('base64url')].join('$')
+  return ['scrypt', LOG_N, BLOCK_SIZE, PARALLEL, salt.toString('base64url'), key.toString('base64url')].join(
+    '$',
+  )
 }
 
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
@@ -51,7 +61,17 @@ export async function wasteTime(password: string): Promise<false> {
   return false
 }
 
-const COMMON = ['password', 'admin', 'changeme', 'letmein', 'welcome', 'qwerty', 'postgres', 'secret', 'default']
+const COMMON = [
+  'password',
+  'admin',
+  'changeme',
+  'letmein',
+  'welcome',
+  'qwerty',
+  'postgres',
+  'secret',
+  'default',
+]
 
 /** Returns what is wrong with a new password, or null when it is fine. */
 export function passwordProblem(password: string, username = ''): string | null {

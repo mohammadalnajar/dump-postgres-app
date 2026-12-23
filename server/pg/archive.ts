@@ -111,9 +111,14 @@ export async function checkArchive(
     throw new AppError(422, 'damaged', `The file is damaged: ${reason}`, { hint: DAMAGED_HINT, cause: error })
   }
   if (expectedSha256 && sha256 !== expectedSha256) {
-    throw new AppError(422, 'changed', 'The file is not the one that was written: its checksum has changed.', {
-      hint: DAMAGED_HINT,
-    })
+    throw new AppError(
+      422,
+      'changed',
+      'The file is not the one that was written: its checksum has changed.',
+      {
+        hint: DAMAGED_HINT,
+      },
+    )
   }
   const result = scanner.finish()
   if (!result.complete && !result.navicat) {

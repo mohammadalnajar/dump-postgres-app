@@ -18,7 +18,12 @@ const LOCK_TIMEOUT_MS = 60_000
  * whatever a name looks like, it stays a name.
  */
 export function dumpArgs(options: DumpOptions, toolMajor: number): string[] {
-  const args = ['--no-password', '--verbose', `--lock-wait-timeout=${LOCK_TIMEOUT_MS}`, `--format=${options.format}`]
+  const args = [
+    '--no-password',
+    '--verbose',
+    `--lock-wait-timeout=${LOCK_TIMEOUT_MS}`,
+    `--format=${options.format}`,
+  ]
   if (options.compression === 'none') args.push('--compress=0')
   else if (options.compression === 'zstd' && toolMajor >= 16) args.push('--compress=zstd:3')
   else args.push('--compress=6')
@@ -40,7 +45,9 @@ export function dumpArgs(options: DumpOptions, toolMajor: number): string[] {
 /** "schema.table" as two quoted names. Only the first dot separates them. */
 function quoteTable(name: string): string {
   const dot = name.indexOf('.')
-  return dot === -1 ? quoteIdent(name) : `${quoteIdent(name.slice(0, dot))}.${quoteIdent(name.slice(dot + 1))}`
+  return dot === -1
+    ? quoteIdent(name)
+    : `${quoteIdent(name.slice(0, dot))}.${quoteIdent(name.slice(dot + 1))}`
 }
 
 export function dumpExtension(options: DumpOptions, encrypted: boolean): string {
@@ -91,7 +98,9 @@ export async function writeDump(request: DumpRequest): Promise<{ sizeBytes: numb
   // "wx" never overwrites, and "flush" puts the data on the disk before it counts as written.
   const file = createWriteStream(request.file, { flags: 'wx', mode: 0o600, flush: true })
   try {
-    const output: Readable = request.recipient ? await encryptStream(dump.stdout, request.recipient) : dump.stdout
+    const output: Readable = request.recipient
+      ? await encryptStream(dump.stdout, request.recipient)
+      : dump.stdout
     const [written, ended] = await Promise.allSettled([pipeline(output, meter, file, { signal }), dump.done])
     if (written.status === 'rejected') dump.child.kill('SIGTERM')
     signal.throwIfAborted()
@@ -106,7 +115,9 @@ export async function writeDump(request: DumpRequest): Promise<{ sizeBytes: numb
 }
 
 const isWriteProblem = (error: unknown) =>
-  ['ENOSPC', 'EDQUOT', 'EIO', 'EACCES', 'EROFS', 'EFBIG'].includes((error as NodeJS.ErrnoException).code ?? '')
+  ['ENOSPC', 'EDQUOT', 'EIO', 'EACCES', 'EROFS', 'EFBIG'].includes(
+    (error as NodeJS.ErrnoException).code ?? '',
+  )
 
 /**
  * pg_dump does not report progress, but in verbose mode it names each table when

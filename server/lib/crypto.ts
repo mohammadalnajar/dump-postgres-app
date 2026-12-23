@@ -86,7 +86,8 @@ function parseKey(text: string): Buffer {
   )
 }
 
-export const sha256 = (value: string | Buffer): string => createHash('sha256').update(value).digest('base64url')
+export const sha256 = (value: string | Buffer): string =>
+  createHash('sha256').update(value).digest('base64url')
 
 /** Compares two strings without leaking how much of them matched. */
 export function safeEqual(a: string, b: string): boolean {

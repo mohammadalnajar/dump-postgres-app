@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { rm, statfs, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { DumpOptions } from '../../shared/schemas.ts'
@@ -106,11 +106,29 @@ export class Backups {
   }
 
   newest(databaseId: string): BackupRow | undefined {
-    return this.#db.get('SELECT * FROM backups WHERE database_id = ? ORDER BY created_at DESC LIMIT 1', databaseId)
+    return this.#db.get(
+      'SELECT * FROM backups WHERE database_id = ? ORDER BY created_at DESC LIMIT 1',
+      databaseId,
+    )
+  }
+
+  withLocalFile(): BackupRow[] {
+    return this.#db.all('SELECT * FROM backups WHERE local = 1')
   }
 
   knownPaths(): Set<string> {
     return new Set(this.#db.all<{ path: string }>('SELECT path FROM backups').map((row) => row.path))
+  }
+
+  knownOffsiteKeys(): Set<string> {
+    const rows = this.#db.all<{ key: string }>(
+      'SELECT offsite_key AS key FROM backups WHERE offsite_key IS NOT NULL',
+    )
+    return new Set(rows.map((row) => row.key))
+  }
+
+  isPathTaken(path: string): boolean {
+    return this.#db.get('SELECT 1 FROM backups WHERE path = ?', path) !== undefined
   }
 
   totals(databaseId?: string): { count: number; bytes: number } {
@@ -121,13 +139,18 @@ export class Backups {
     )!
   }
 
-  /** Sizes of the last good backups of a schedule, to notice one that is suddenly much smaller. */
-  recentSizes(scheduleId: string, limit = 5): number[] {
+  /** Sizes of the last good backups made in the same way, to notice one that is suddenly much smaller. */
+  recentSizes(backup: BackupRow, limit = 5): number[] {
     return this.#db
       .all<{ size_bytes: number }>(
-        `SELECT size_bytes FROM backups WHERE schedule_id = ? AND verification <> 'failed'
+        `SELECT size_bytes FROM backups
+         WHERE schedule_id = ? AND id <> ? AND verification <> 'failed' AND encrypted = ?
+           AND json_extract(contents, '$.options') = json_extract(?, '$.options')
          ORDER BY created_at DESC LIMIT ?`,
-        scheduleId,
+        backup.schedule_id,
+        backup.id,
+        backup.encrypted,
+        backup.contents,
         limit,
       )
       .map((row) => row.size_bytes)
@@ -138,7 +161,8 @@ export class Backups {
   /** The full path of a backup. Refuses anything that would end up outside the backup folder. */
   file(row: Pick<BackupRow, 'path'>): string {
     const path = resolve(this.dir, row.path)
-    if (!path.startsWith(this.dir + sep)) throw new Error(`Refusing a path outside the backup folder: ${row.path}`)
+    if (!path.startsWith(this.dir + sep))
+      throw new Error(`Refusing a path outside the backup folder: ${row.path}`)
     return path
   }
 
@@ -146,11 +170,15 @@ export class Backups {
   newPath(databaseName: string, extension: string, at: number): string {
     const slug = slugify(databaseName)
     mkdirSync(join(this.dir, slug), { recursive: true, mode: 0o750 })
-    const stamp = new Date(at).toISOString().slice(0, 19).replaceAll('-', '').replaceAll(':', '').replace('T', '-')
-    const known = this.knownPaths()
+    const stamp = new Date(at)
+      .toISOString()
+      .slice(0, 19)
+      .replaceAll('-', '')
+      .replaceAll(':', '')
+      .replace('T', '-')
     for (let copy = 1; ; copy++) {
       const path = `${slug}/${slug}_${stamp}Z${copy === 1 ? '' : `-${copy}`}${extension}`
-      if (!known.has(path)) return path
+      if (!this.isPathTaken(path) && !existsSync(this.file({ path }))) return path
     }
   }
 
@@ -221,8 +249,17 @@ export function slugify(name: string): string {
   return slug || 'database'
 }
 
-export function contentsOf(tables: number, extensions: string[], options?: DumpOptions): string {
-  return JSON.stringify({ tables, extensions, options } satisfies BackupContents)
+export function contentsOf(
+  scan: { tables: number; rows: number | null; extensions: { name: string }[] },
+  options?: DumpOptions,
+): string {
+  const extensions = scan.extensions.map(({ name }) => name)
+  return JSON.stringify({
+    tables: scan.tables,
+    rows: scan.rows,
+    extensions,
+    options,
+  } satisfies BackupContents)
 }
 
 export function toBackup(row: BackupRow): Backup {

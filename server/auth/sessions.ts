@@ -53,21 +53,24 @@ export class Sessions {
     return token
   }
 
-  find(token: string, now = Date.now()): Session | undefined {
+  /** `active` is false for requests that the page makes by itself, which must not keep a session alive. */
+  find(token: string, active = true, now = Date.now()): Session | undefined {
     const session = this.#db.get<Session>('SELECT * FROM sessions WHERE token_hash = ?', sha256(token))
     if (!session) return undefined
     if (this.#expired(session, now)) {
       this.remove(session.id)
       return undefined
     }
-    if (now - session.seen_at > TOUCH_EVERY) this.#db.update('sessions', session.id, { seen_at: now })
+    if (active && now - session.seen_at > TOUCH_EVERY)
+      this.#db.update('sessions', session.id, { seen_at: now })
     return session
   }
 
   #expired(session: Session, now: number): boolean {
     if (session.stage === 'second-factor') return now - session.created_at > SECOND_FACTOR_WINDOW
     return (
-      now - session.seen_at > this.#config.sessionIdleMs || now - session.created_at > this.#config.sessionMaxMs
+      now - session.seen_at > this.#config.sessionIdleMs ||
+      now - session.created_at > this.#config.sessionMaxMs
     )
   }
 
@@ -82,7 +85,10 @@ export class Sessions {
   list(userId: string, currentId: string): DeviceSession[] {
     this.removeExpired()
     return this.#db
-      .all<Session>("SELECT * FROM sessions WHERE user_id = ? AND stage = 'full' ORDER BY seen_at DESC", userId)
+      .all<Session>(
+        "SELECT * FROM sessions WHERE user_id = ? AND stage = 'full' ORDER BY seen_at DESC",
+        userId,
+      )
       .map((row) => ({
         id: row.id,
         current: row.id === currentId,

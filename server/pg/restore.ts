@@ -1,9 +1,13 @@
 import { randomBytes } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Transform, type TransformCallback } from 'node:stream'
 import { type ArchiveSource, openArchive, openSql } from './archive.ts'
-import { type PgEnv, quoteIdent } from './connection.ts'
+import { baseEnv, type PgEnv, quoteIdent } from './connection.ts'
 import { runSql } from './probe.ts'
-import { feed, type PgProcess, PgProcessError, startPg } from './process.ts'
+import { feed, type PgProcess, PgProcessError, runPg, startPg } from './process.ts'
+import type { ScanResult } from './sql-scanner.ts'
 import type { PgTools } from './tools.ts'
 
 export interface RestoreRequest {
@@ -11,30 +15,49 @@ export interface RestoreRequest {
   tools: PgTools
   /** Points at the database to restore into. */
   env: PgEnv
-  /** Restore owners and access rights too. Their roles must exist. */
+  /** Restore owners, access rights, tablespaces and replication settings too. The server must have them. */
   ownership: boolean
-  /** Drop what is in the backup from the database first. */
-  replace: boolean
-  /** Stop at the first problem and undo everything. Off for test restores, which collect all problems. */
+  /** Drop what is in the backup from the database first. Only for the custom format. */
+  replace?: boolean
+  /** Stop at the first problem and undo everything. Without it, the caller judges the errors. */
   atomic: boolean
+  /** Restore only what this table of contents lists. */
+  toc?: string
   signal?: AbortSignal
   onProgress?: (fraction: number) => void
   onLine?: (line: string) => void
 }
 
 /** Restores a backup into an existing database. */
-export async function restoreArchive(request: RestoreRequest): Promise<{ stderr: string }> {
-  return request.source.format === 'plain' ? restoreSql(request) : restoreCustom(request)
+export async function restoreArchive(request: RestoreRequest): Promise<void> {
+  if (request.source.format === 'plain') return restoreSql(request)
+  if (request.toc === undefined) return restoreCustom(request, [])
+  const dir = await mkdtemp(join(tmpdir(), 'pgb-toc-'))
+  try {
+    const file = join(dir, 'list')
+    await writeFile(file, request.toc, { mode: 0o600 })
+    await restoreCustom(request, [`--use-list=${file}`])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 }
 
-async function restoreCustom(request: RestoreRequest): Promise<{ stderr: string }> {
+async function restoreCustom(request: RestoreRequest, more: string[]): Promise<void> {
   const { source, tools, env, signal } = request
   // An empty --dbname makes pg_restore connect with PGDATABASE, which is taken literally.
-  const args = ['--dbname=', '--no-password', '--verbose']
+  const args = ['--dbname=', '--no-password', '--verbose', ...more]
   if (request.atomic) args.push('--single-transaction', '--exit-on-error')
-  if (!request.ownership) args.push('--no-owner', '--no-privileges')
   if (request.replace) args.push('--clean', '--if-exists')
-
+  if (!request.ownership) {
+    args.push(
+      '--no-owner',
+      '--no-privileges',
+      '--no-tablespaces',
+      '--no-publications',
+      '--no-subscriptions',
+      '--no-security-labels',
+    )
+  }
   const restore = startPg({
     tools,
     program: 'pg_restore',
@@ -48,7 +71,7 @@ async function restoreCustom(request: RestoreRequest): Promise<{ stderr: string 
   return finish(request, restore)
 }
 
-async function restoreSql(request: RestoreRequest): Promise<{ stderr: string }> {
+async function restoreSql(request: RestoreRequest): Promise<void> {
   const { source, tools, env, signal } = request
   const args = ['--no-psqlrc', '--no-password', '--quiet', '--file=-']
   if (request.atomic) args.push('--set=ON_ERROR_STOP=1', '--single-transaction')
@@ -56,24 +79,94 @@ async function restoreSql(request: RestoreRequest): Promise<{ stderr: string }> 
   finished.catch((error) => sql.destroy(error))
   const guarded = sql.pipe(new MetaCommandGuard(understandsRestrict(tools.version)))
   sql.on('error', (error) => guarded.destroy(error))
-  const restore = startPg({ tools, program: 'psql', args, env, input: guarded, signal, onLine: request.onLine })
+  const restore = startPg({
+    tools,
+    program: 'psql',
+    args,
+    env,
+    input: guarded,
+    signal,
+    onLine: request.onLine,
+  })
   restore.stdout.resume()
   return finish(request, restore)
 }
 
-async function finish(request: RestoreRequest, restore: PgProcess): Promise<{ stderr: string }> {
+async function finish(request: RestoreRequest, restore: PgProcess): Promise<void> {
   const [fed, ended] = await Promise.allSettled([feed(restore.input!, restore.child.stdin!), restore.done])
   request.signal?.throwIfAborted()
   if (fed.status === 'rejected') {
     restore.child.kill('SIGTERM')
     throw fed.reason
   }
-  if (ended.status === 'fulfilled') return ended.value
-  // In a test restore, exit code 1 only says "some statements failed"; the caller reads which ones.
-  if (!request.atomic && ended.reason instanceof PgProcessError && ended.reason.exitCode === 1) {
-    return { stderr: ended.reason.stderr }
-  }
+  if (ended.status === 'fulfilled') return
+  // Exit code 1 only says "some statements failed". The caller has seen which ones.
+  if (!request.atomic && ended.reason instanceof PgProcessError && ended.reason.exitCode === 1) return
   throw ended.reason
+}
+
+/** The table of contents of an archive, one object per line. */
+export async function readToc(source: ArchiveSource, tools: PgTools, signal?: AbortSignal): Promise<string> {
+  const input = await openArchive(source, { signal })
+  const { stdout } = await runPg({
+    tools,
+    program: 'pg_restore',
+    args: ['--list'],
+    env: baseEnv(),
+    input,
+    signal,
+  })
+  return stdout
+}
+
+/**
+ * Leaves out what a restore should not touch. Extensions belong to an
+ * administrator, so they are never dropped, and neither is a schema that
+ * exists already: other things may live in it.
+ */
+export function trimToc(toc: string, skip: { extensions: boolean; schemas: string[] }): string {
+  return toc
+    .split('\n')
+    .filter((line) => {
+      const entry = /^\d+; \d+ \d+ (.*)$/.exec(line)?.[1]
+      if (entry === undefined) return true
+      if (entry.startsWith('COMMENT - EXTENSION ')) return false
+      if (entry.startsWith('EXTENSION - ')) return !skip.extensions
+      return !skip.schemas.some((name) => entry.startsWith(`SCHEMA - ${name} `))
+    })
+    .join('\n')
+}
+
+/** Adds the extensions of a backup that the database does not have yet. */
+export async function addExtensions(
+  tools: PgTools,
+  env: PgEnv,
+  extensions: ScanResult['extensions'],
+  signal?: AbortSignal,
+): Promise<void> {
+  const present = new Set<string>(
+    JSON.parse(
+      await runSql(tools, env, "SELECT coalesce(json_agg(extname), '[]') FROM pg_extension;", { signal }),
+    ),
+  )
+  for (const { name, schema } of extensions) {
+    if (present.has(name)) continue
+    const place = schema ? ` WITH SCHEMA ${quoteIdent(schema)}` : ''
+    const makeSchema =
+      schema && schema !== 'pg_catalog' ? `CREATE SCHEMA IF NOT EXISTS ${quoteIdent(schema)};` : ''
+    await runSql(
+      tools,
+      env,
+      `${makeSchema} CREATE EXTENSION IF NOT EXISTS ${quoteIdent(name)}${place} CASCADE;`,
+      {
+        signal,
+      },
+    )
+  }
+}
+
+export async function listSchemas(tools: PgTools, env: PgEnv, signal?: AbortSignal): Promise<string[]> {
+  return JSON.parse(await runSql(tools, env, 'SELECT json_agg(nspname) FROM pg_namespace;', { signal }))
 }
 
 /**
@@ -98,9 +191,9 @@ export class MetaCommandGuard extends Transform {
     if (this.#start) {
       this.#start = Buffer.concat([this.#start, chunk])
       if (this.#start.length >= 4096) this.#open()
-      return callback()
+    } else {
+      this.#pass(chunk)
     }
-    this.#pass(chunk)
     callback()
   }
 
@@ -153,8 +246,18 @@ export async function createDatabase(
   encoding: string | null,
   signal?: AbortSignal,
 ): Promise<void> {
-  const charset = encoding && /^[A-Z0-9_]+$/i.test(encoding) ? ` ENCODING '${encoding}'` : ''
-  await runSql(tools, env, `CREATE DATABASE ${quoteIdent(name)} TEMPLATE template0${charset};`, { signal })
+  const create = `CREATE DATABASE ${quoteIdent(name)} TEMPLATE template0`
+  if (!encoding || !/^[A-Z0-9_]+$/i.test(encoding)) {
+    await runSql(tools, env, `${create};`, { signal })
+    return
+  }
+  try {
+    await runSql(tools, env, `${create} ENCODING '${encoding}';`, { signal })
+  } catch (error) {
+    if (!/encoding .* does not match locale/.test((error as Error).message)) throw error
+    // The server's own locale only fits its own encoding. "C" fits all of them.
+    await runSql(tools, env, `${create} ENCODING '${encoding}' LC_COLLATE 'C' LC_CTYPE 'C';`, { signal })
+  }
 }
 
 export async function dropDatabase(tools: PgTools, env: PgEnv, name: string): Promise<void> {
