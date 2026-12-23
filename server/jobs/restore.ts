@@ -63,12 +63,14 @@ export async function restore(job: Job, services: Services): Promise<string> {
   job.context = { ...job.context, host: target.host, port: target.port, username: target.username }
   const env = pgEnv(target, config.dataDir)
   const tools = toolsFor(services, row)
+  // First of all: a wrong password should not come up after an hour of downloading and reading.
+  const { major: serverMajor } = await probe(services.toolbox, env, job.signal)
 
   return withLocalFile(job, services, row, async (path) => {
     // Read the whole file first: a restore should not find out halfway that it is damaged.
     const scan = await job.step('check', (say) => checkFile(job, services, row, path, say))
     const source = backups.source(row, settings.identities(), path)
-    const work: Work = { job, services, row, database, source, scan, tools, env }
+    const work: Work = { job, services, row, database, source, scan, tools, env, serverMajor }
     return input.mode === 'new'
       ? restoreNew(work, input.dbname, input.ownership)
       : replace(work, input.ownership, input.safetyBackup)
@@ -84,13 +86,12 @@ interface Work {
   scan: ScanResult
   tools: PgTools
   env: PgEnv
+  serverMajor: number
 }
 
 async function restoreNew(work: Work, name: string, ownership: boolean): Promise<string> {
-  const { job, services, row, tools, env } = work
+  const { job, row, tools, env } = work
   await job.step('create', async (say) => {
-    // Checks the connection, so that a wrong password is not reported as a failed restore.
-    await probe(services.toolbox, env, job.signal)
     await createDatabase(tools, env, name, row.encoding, job.signal)
     say(`Created the empty database “${name}”.`)
   })
@@ -199,11 +200,12 @@ async function run(
   how: { ownership: boolean; atomic: boolean; replace?: boolean; toc?: string },
   errors?: string[],
 ): Promise<void> {
-  const { job, source, tools } = work
+  const { job, source, tools, serverMajor } = work
   await restoreArchive({
     source,
     tools,
     env,
+    serverMajor,
     ...how,
     signal: job.signal,
     // Indexes are built after the last byte has been read, so the bar waits a little before the end.

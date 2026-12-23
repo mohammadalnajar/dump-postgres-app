@@ -51,11 +51,15 @@ export async function openArchive(source: ArchiveSource, options: ReadOptions = 
   return source.encrypted ? decryptStream(meter, source.identity) : meter
 }
 
-/** The backup as SQL text. `finished` rejects when the file turned out to be damaged. */
+/**
+ * The backup as SQL text. `finished` rejects when the file turned out to be
+ * damaged. For an archive, `selection` holds options of pg_restore.
+ */
 export async function openSql(
   source: ArchiveSource,
   tools: PgTools,
   options: ReadOptions = {},
+  selection: string[] = [],
 ): Promise<{ sql: Readable; finished: Promise<void> }> {
   const archive = await openArchive(source, options)
   const sql = new PassThrough({ highWaterMark: 256 * 1024 })
@@ -66,7 +70,7 @@ export async function openSql(
   const restore = startPg({
     tools,
     program: 'pg_restore',
-    args: ['--file=-'],
+    args: ['--file=-', ...selection],
     env: baseEnv(),
     input: archive,
     signal: options.signal,

@@ -3,7 +3,7 @@ import { text } from 'node:stream/consumers'
 import { test } from 'node:test'
 import { suddenlySmaller } from '../../server/jobs/backup.ts'
 import { dumpArgs, dumpExtension } from '../../server/pg/dump.ts'
-import { MetaCommandGuard, psqlProblem, trimToc } from '../../server/pg/restore.ts'
+import { psqlProblem, SqlGuard, trimToc } from '../../server/pg/restore.ts'
 import { readErrors } from '../../server/pg/restore-errors.ts'
 import { Toolbox } from '../../server/pg/tools.ts'
 import { DEFAULT_DUMP_OPTIONS } from '../../shared/options.ts'
@@ -17,7 +17,7 @@ test('psql gets a SQL file with all of its own commands switched off', async () 
   ]
   for (const file of files) {
     for (const size of [1, 5, 4095, 1 << 16]) {
-      const guard = new MetaCommandGuard()
+      const guard = new SqlGuard()
       const whole = text(guard)
       const bytes = Buffer.from(file)
       for (let at = 0; at < bytes.length; at += size) guard.write(bytes.subarray(at, at + size))
@@ -31,6 +31,24 @@ test('psql gets a SQL file with all of its own commands switched off', async () 
       if (file) assert.ok(inside.includes(body), 'everything else is passed on unchanged')
     }
   }
+})
+
+test('only a setting at the top of the file is left out for an older server', async () => {
+  const top = '--\n-- PostgreSQL database dump\n--\n\n\\restrict k3y\n\nSET lock_timeout = 0;\n'
+  const setting = 'SET transaction_timeout = 0;\n'
+  const rest = `SET client_encoding = 'UTF8';\n\n--\n-- Name: é; Type: TABLE\n--\n\n`
+  // Somebody can have stored exactly these lines, and then they are data.
+  const data = `INSERT INTO notes VALUES ('\n${setting}\\restrict abc\n\\unrestrict abc\n');\n`
+  const guarded = async (file: string, leaveOut: string[]) => {
+    const guard = new SqlGuard(leaveOut)
+    guard.end(Buffer.from(file))
+    return (await text(guard)).split('\n').slice(1, -2).join('\n')
+  }
+  const file = `${top}${setting}${rest}${data}\n\\unrestrict k3y\n`
+  const clean = top.replace('\\restrict k3y\n', '')
+  assert.equal(await guarded(file, ['transaction_timeout']), `${clean}${rest}${data}\n`)
+  assert.equal(await guarded(file, []), `${clean}${setting}${rest}${data}\n`)
+  assert.equal(await guarded(data, ['transaction_timeout']), data)
 })
 
 test('an old psql is not trusted with a SQL file', () => {

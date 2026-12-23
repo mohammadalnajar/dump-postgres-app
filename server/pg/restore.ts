@@ -17,6 +17,8 @@ export interface RestoreRequest {
   tools: PgTools
   /** Points at the database to restore into. */
   env: PgEnv
+  /** The version of that server. */
+  serverMajor: number
   /** Restore owners, access rights, tablespaces and replication settings too. The server must have them. */
   ownership: boolean
   /** Drop what is in the backup from the database first. Only for the custom format. */
@@ -30,28 +32,20 @@ export interface RestoreRequest {
   onLine?: (line: string) => void
 }
 
+/** Settings that a newer pg_dump puts at the top of a backup, and the first version that knows them. */
+const SETTING_SINCE: Record<string, number> = { transaction_timeout: 17 }
+
 /** Restores a backup into an existing database. */
 export async function restoreArchive(request: RestoreRequest): Promise<void> {
-  if (request.source.format === 'plain') return restoreSql(request)
-  if (request.toc === undefined) return restoreCustom(request, [])
-  const dir = await mkdtemp(join(tmpdir(), 'pgb-toc-'))
-  try {
-    const file = join(dir, 'list')
-    await writeFile(file, request.toc, { mode: 0o600 })
-    await restoreCustom(request, [`--use-list=${file}`])
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-}
+  const { source, tools, serverMajor } = request
+  const unknown = Object.entries(SETTING_SINCE).filter(([, since]) => serverMajor < since)
+  const leaveOut = unknown.map(([name]) => name)
+  if (source.format === 'plain') return restoreSql(request, leaveOut)
 
-async function restoreCustom(request: RestoreRequest, more: string[]): Promise<void> {
-  const { source, tools, env, signal } = request
-  // An empty --dbname makes pg_restore connect with PGDATABASE, which is taken literally.
-  const args = ['--dbname=', '--no-password', '--verbose', ...more]
-  if (request.atomic) args.push('--single-transaction', '--exit-on-error')
-  if (request.replace) args.push('--clean', '--if-exists')
+  const selection: string[] = []
+  if (request.replace) selection.push('--clean', '--if-exists')
   if (!request.ownership) {
-    args.push(
+    selection.push(
       '--no-owner',
       '--no-privileges',
       '--no-tablespaces',
@@ -60,6 +54,28 @@ async function restoreCustom(request: RestoreRequest, more: string[]): Promise<v
       '--no-security-labels',
     )
   }
+  // This pg_restore would begin with a setting that the server refuses. In SQL text it can be left out.
+  const asText = unknown.some(([, since]) => tools.major >= since)
+  const start = () =>
+    asText ? restoreSql(request, leaveOut, selection) : restoreDirectly(request, selection)
+  if (request.toc === undefined) return start()
+
+  const dir = await mkdtemp(join(tmpdir(), 'pgb-toc-'))
+  try {
+    const file = join(dir, 'list')
+    await writeFile(file, request.toc, { mode: 0o600 })
+    selection.push(`--use-list=${file}`)
+    await start()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+async function restoreDirectly(request: RestoreRequest, selection: string[]): Promise<void> {
+  const { source, tools, env, signal } = request
+  // An empty --dbname makes pg_restore connect with PGDATABASE, which is taken literally.
+  const args = ['--dbname=', '--no-password', '--verbose', ...selection]
+  if (request.atomic) args.push('--single-transaction', '--exit-on-error')
   const restore = startPg({
     tools,
     program: 'pg_restore',
@@ -73,15 +89,19 @@ async function restoreCustom(request: RestoreRequest, more: string[]): Promise<v
   return finish(request, restore)
 }
 
-async function restoreSql(request: RestoreRequest): Promise<void> {
-  const { source, tools, env, signal } = request
+async function restoreSql(
+  request: RestoreRequest,
+  leaveOut: string[],
+  selection: string[] = [],
+): Promise<void> {
+  const { source, tools, env, signal, onProgress } = request
   const problem = psqlProblem(tools)
   if (problem) throw new AppError(422, 'old-psql', problem)
   const args = ['--no-psqlrc', '--no-password', '--quiet', '--file=-']
   if (request.atomic) args.push('--set=ON_ERROR_STOP=1', '--single-transaction')
-  const { sql, finished } = await openSql(source, tools, { signal, onProgress: request.onProgress })
+  const { sql, finished } = await openSql(source, tools, { signal, onProgress }, selection)
   finished.catch((error) => sql.destroy(error))
-  const guarded = sql.pipe(new MetaCommandGuard())
+  const guarded = sql.pipe(new SqlGuard(leaveOut))
   sql.on('error', (error) => guarded.destroy(error))
   const restore = startPg({
     tools,
@@ -200,17 +220,28 @@ export async function tableIds(tools: PgTools, env: PgEnv): Promise<string> {
   throw new Error('The server is still busy with it.')
 }
 
+/** What can come before the first object of a backup: comments and settings, but never data. */
+const TOP_LINE = /^(?:--.*|SET \w+ = .*;|SELECT pg_catalog\.set_config\(.*\);|\\restrict [A-Za-z0-9]+)?\r?\n$/
+
 /**
  * A SQL file is run by psql, and psql has commands of its own: a line with
  * "\!" starts a shell command on this server. A backup should never contain
  * them, so psql is told to refuse all of them with \restrict and a random key.
  * pg_dump writes such a pair of lines too; those are taken out first.
+ *
+ * `leaveOut` names settings at the top of the file that the server does not know.
  */
-export class MetaCommandGuard extends Transform {
+export class SqlGuard extends Transform {
   readonly #key = randomBytes(24).toString('hex')
+  readonly #leaveOut: string[]
   #start: Buffer | null = Buffer.alloc(0)
   #closing: Buffer | null = null
   #held = Buffer.alloc(0)
+
+  constructor(leaveOut: string[] = []) {
+    super()
+    this.#leaveOut = leaveOut
+  }
 
   override _transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback): void {
     if (this.#start) {
@@ -229,16 +260,24 @@ export class MetaCommandGuard extends Transform {
     callback()
   }
 
+  /** Goes through the lines at the top. Everything after them is passed on as it is. */
   #open(): void {
-    let text = this.#start!
+    const start = this.#start!
     this.#start = null
-    const found = /^\\restrict ([A-Za-z0-9]+)\r?\n/m.exec(text.toString('latin1', 0, 4096))
-    if (found) {
-      text = Buffer.concat([text.subarray(0, found.index), text.subarray(found.index + found[0].length)])
-      this.#closing = Buffer.from(`\n\\unrestrict ${found[1]}`)
+    // In latin1 one byte is one character, so nothing changes when it is written back.
+    const text = start.toString('latin1')
+    let top = `\\restrict ${this.#key}\n`
+    let at = 0
+    while (at < text.length) {
+      const line = text.slice(at, text.indexOf('\n', at) + 1)
+      if (!TOP_LINE.test(line)) break
+      at += line.length
+      const key = /^\\restrict (\w+)/.exec(line)?.[1]
+      if (key) this.#closing = Buffer.from(`\n\\unrestrict ${key}`)
+      else if (!this.#leaveOut.some((name) => line.startsWith(`SET ${name} = `))) top += line
     }
-    this.push(`\\restrict ${this.#key}\n`)
-    this.#pass(text)
+    this.push(top, 'latin1')
+    this.#pass(start.subarray(at))
   }
 
   /** Removes the closing line, also when it is split over two chunks. */

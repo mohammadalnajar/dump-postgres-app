@@ -279,6 +279,7 @@ class Sandbox {
       source: request.source,
       tools: this.#tools,
       env: this.#restorer,
+      serverMajor: this.#tools.major,
       ownership: false,
       replace: false,
       atomic: false,

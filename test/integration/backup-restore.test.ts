@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { pgEnv } from '../../server/pg/connection.ts'
 import { DEFAULT_DUMP_OPTIONS } from '../../shared/options.ts'
 import type { DumpOptions } from '../../shared/schemas.ts'
 import type { Backup } from '../../shared/types.ts'
-import { type Client, items, startTestApp, type TestApp, USER } from '../helpers/app.ts'
+import { type Client, items, makeFolder, startTestApp, type TestApp, USER } from '../helpers/app.ts'
 import { FINGERPRINT, startPostgres, type TestPostgres, TRICKY_DATA } from '../helpers/postgres.ts'
 
 let pg: TestPostgres
@@ -82,6 +83,73 @@ describe('backup and restore', { concurrency: 2 }, () => {
       assert.equal(canRead, readerMayRead ? 't' : 'f')
       await pg.sql(`DROP DATABASE "${dbname}";`)
     })
+  }
+})
+
+test('backups that version 1 made with a newer pg_dump can be tested and restored', async () => {
+  const dir = makeFolder()
+  mkdirSync(join(dir, 'backups'))
+  // Version 1 had one pg_dump for all servers, and that writes settings of its own version.
+  for (const [format, ending] of ['custom .dump', 'plain .sql', 'tar .tar'].map((line) => line.split(' '))) {
+    const file = join(dir, 'backups', `shop_${format}_20261201_020000${ending}`)
+    const { status, stderr } = spawnSync(
+      join(pg.toolbox.newest.dir, 'pg_dump'),
+      ['--no-password', `--format=${format}`, `--file=${file}`],
+      { env: pgEnv(pg.target('shop'), dir), encoding: 'utf8' },
+    )
+    assert.equal(status, 0, stderr)
+  }
+  const old = await startTestApp({ dir, toolbox: pg.toolbox })
+  try {
+    const visitor = await old.signedIn()
+    const { id } = (await visitor.post('/api/databases', connection(pg.target('shop')))).body
+    const backups = await items<Backup>(visitor.get('/api/backups'))
+    assert.deepEqual(backups.map((backup) => backup.format).sort(), ['custom', 'plain', 'tar'])
+    for (const { id: backup, format } of backups) {
+      const tested = await visitor.finished(
+        await visitor.post(`/api/backups/${backup}/verify`, { testRestore: true }),
+      )
+      assert.equal(
+        tested.status,
+        'succeeded',
+        `${format}: ${tested.error?.message}\n${tested.log.slice(-1500)}`,
+      )
+      const dbname = `from_${format}`
+      const run = await visitor.finished(
+        await visitor.post(`/api/backups/${backup}/restore`, {
+          mode: 'new',
+          databaseId: id,
+          dbname,
+          ownership: true,
+        }),
+      )
+      assert.equal(run.status, 'succeeded', `${format}: ${run.error?.message}\n${run.log.slice(-1500)}`)
+      assert.equal(await pg.sql(FINGERPRINT, dbname), original, format)
+
+      if (format !== 'plain') {
+        await pg.sql('DELETE FROM sales.orders;', dbname)
+        const target = { ...connection(pg.target(dbname)), name: dbname }
+        const live = (await visitor.post('/api/databases', target)).body.id
+        const replaced = await visitor.finished(
+          await visitor.post(`/api/backups/${backup}/restore`, {
+            mode: 'replace',
+            databaseId: live,
+            confirm: dbname,
+            ownership: true,
+            safetyBackup: false,
+          }),
+        )
+        assert.equal(
+          replaced.status,
+          'succeeded',
+          `${format}: ${replaced.error?.message}\n${replaced.log.slice(-1500)}`,
+        )
+        assert.equal(await pg.sql(FINGERPRINT, dbname), original, format)
+      }
+      await pg.sql(`DROP DATABASE "${dbname}";`)
+    }
+  } finally {
+    await old.stop()
   }
 })
 

@@ -17,6 +17,9 @@ import { FINGERPRINT, freePort, startPostgres, type TestPostgres, TRICKY_DATA } 
  *   docker run -d -p 7070:7070 -e ROOT_ACCESS_KEY=test-key -e ROOT_SECRET_KEY=test-secret \
  *     versity/versitygw posix /tmp
  *   TEST_S3_ENDPOINT=http://127.0.0.1:7070 npm run test:integration
+ *
+ * Other servers work too. SeaweedFS creates a missing bucket by itself, so
+ * there the check for a wrong bucket name fails.
  */
 const endpoint = process.env.TEST_S3_ENDPOINT
 const accessKeyId = process.env.TEST_S3_ACCESS_KEY ?? 'test-key'

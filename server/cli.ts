@@ -4,6 +4,7 @@ import { Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { loadConfig } from './config.ts'
 import { AppError } from './lib/errors.ts'
+import { setLogLevel } from './lib/log.ts'
 import { inContainer } from './lib/system.ts'
 import { decryptStream } from './pg/encryption.ts'
 import { Toolbox } from './pg/tools.ts'
@@ -60,6 +61,7 @@ async function main([command, ...args]: string[]): Promise<void> {
 }
 
 process.umask(0o077)
+setLogLevel('warn')
 try {
   await main(process.argv.slice(2))
 } catch (error) {
