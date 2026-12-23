@@ -117,6 +117,10 @@ export class Backups {
     return this.#db.all('SELECT * FROM backups WHERE local = 0')
   }
 
+  withOffsiteCopy(): BackupRow[] {
+    return this.#db.all('SELECT * FROM backups WHERE offsite_key IS NOT NULL')
+  }
+
   knownPaths(): Set<string> {
     return new Set(this.#db.all<{ path: string }>('SELECT path FROM backups').map((row) => row.path))
   }

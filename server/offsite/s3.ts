@@ -9,6 +9,8 @@ import { AppError } from '../lib/errors.ts'
 
 const PART_BYTES = 16 * 1024 * 1024
 const PARALLEL_PARTS = 3
+/** The code of an error that is about the storage as a whole, and not about one request. */
+export const UNAVAILABLE = 'offsite-unavailable'
 /** S3 allows 10,000 parts. Larger files get larger parts. */
 const MOST_PARTS = 9000
 const REQUEST_TIMEOUT = 60_000
@@ -135,6 +137,10 @@ export class S3 {
       throw networkProblem(error)
     }
     return { sizeBytes, sha256: hash.digest('hex') }
+  }
+
+  async exists(key: string, signal?: AbortSignal): Promise<boolean> {
+    return (await this.#call('HEAD', key, { signal, accept: [404] })).status !== 404
   }
 
   async remove(key: string, signal?: AbortSignal): Promise<void> {
@@ -290,7 +296,8 @@ const escapeXml = (text: string) =>
 
 function refusal(status: number, body: string, bucket: string): AppError {
   const code = element(body, 'Code') ?? ''
-  const fail = (message: string, hint?: string) => new AppError(502, 'offsite', message, { hint })
+  const kind = status >= 500 ? UNAVAILABLE : 'offsite'
+  const fail = (message: string, hint?: string) => new AppError(502, kind, message, { hint })
   switch (code) {
     case 'InvalidAccessKeyId':
       return fail(
@@ -306,6 +313,11 @@ function refusal(status: number, body: string, bucket: string): AppError {
       )
     case 'NoSuchKey':
       return fail('The off-site copy no longer exists in the bucket.')
+    case 'InvalidObjectState':
+      return fail(
+        'The storage has moved this file to its archive, where it cannot be read.',
+        'Take it out of the archive with your provider first. That can take some hours.',
+      )
     case 'RequestTimeTooSkewed':
       return fail(
         'The clock of this server is wrong, so the storage refuses its requests.',
@@ -339,7 +351,7 @@ function networkProblem(error: unknown): AppError {
         : cause.code === 'ECONNREFUSED'
           ? 'nothing accepts connections there'
           : (cause.message ?? String(cause)).slice(0, 200)
-  return new AppError(502, 'offsite', `The off-site storage could not be reached: ${reason}.`, {
+  return new AppError(502, UNAVAILABLE, `The off-site storage could not be reached: ${reason}.`, {
     hint: 'Check the endpoint, and that this server may connect to it.',
     cause: error,
   })

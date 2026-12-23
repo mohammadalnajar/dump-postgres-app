@@ -24,7 +24,7 @@ export async function cleanUp(
   policy: RetentionPolicy,
   now = Date.now(),
 ): Promise<CleanUpResult> {
-  const { backups, config, settings } = services
+  const { backups, settings } = services
   const offsite = settings.get('offsite')
   // While the storage is switched off its copies stay. They go once it is on again.
   const mirror = offsite.enabled && offsite.mirrorDeletes
@@ -32,14 +32,7 @@ export async function cleanUp(
   // catches up on copies that could not be deleted earlier because the storage did not answer.
   const all = backups.forSchedule(scheduleId).filter((row) => row.local === 1 || (mirror && row.offsite_key))
   const busy = busyBackups(services)
-  const expired = new Set<string>()
-  for (const group of [
-    all.filter((row) => row.verification !== 'failed'),
-    all.filter((row) => row.verification === 'failed'),
-  ]) {
-    const items = group.map((row) => ({ id: row.id, createdAt: row.created_at, pinned: row.pinned === 1 }))
-    for (const id of selectExpired(items, policy, config.timezone, now)) expired.add(id)
-  }
+  const expired = expiredOf(services, all, policy, now)
 
   const result: CleanUpResult = { deleted: 0, bytes: 0, problems: [] }
   for (const row of all) {
@@ -52,8 +45,47 @@ export async function cleanUp(
       result.problems.push(`${basename(row.path)} could not be deleted. ${errorMessage(error)}`)
     }
   }
+  await forgetLost(services, scheduleId, policy, now)
   if (result.deleted > 0) services.bus.emit({ type: 'changed', topics: ['backups', 'databases'] })
   return result
+}
+
+/**
+ * Removes backups from the list that have no file left, here or off-site. They
+ * are shown as missing until the rules would have deleted them anyway. In the
+ * clean-up itself they do not count, because they would push out a real one.
+ */
+export async function forgetLost(
+  services: Services,
+  scheduleId: string,
+  policy: RetentionPolicy,
+  now = Date.now(),
+): Promise<void> {
+  const listed = services.backups.forSchedule(scheduleId)
+  const expired = expiredOf(services, listed, policy, now)
+  for (const row of listed) {
+    if (row.local === 1 || row.offsite_key || !expired.has(row.id)) continue
+    await deleteBackup(services, row, { offsite: false })
+  }
+}
+
+function expiredOf(
+  { config }: Services,
+  rows: BackupRow[],
+  policy: RetentionPolicy,
+  now: number,
+): Set<string> {
+  const isFailed = (row: BackupRow) => row.verification === 'failed'
+  return new Set(
+    [rows.filter(isFailed), rows.filter((row) => !isFailed(row))].flatMap((group) => {
+      const items = group.map((row) => ({
+        id: row.id,
+        createdAt: row.created_at,
+        pinned: row.pinned === 1,
+      }))
+      return selectExpired(items, policy, config.timezone, now)
+    }),
+  )
 }
 
 /** Backups that are being restored, tested or copied right now. */

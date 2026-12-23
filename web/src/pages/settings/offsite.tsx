@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { plural } from '../../../../shared/format.ts'
 import type { OffsiteInput } from '../../../../shared/schemas.ts'
-import type { OffsiteSettings } from '../../../../shared/types.ts'
+import type { FoundOffsite, OffsiteSettings } from '../../../../shared/types.ts'
 import { type ApiError, api, toApiError } from '../../lib/api.ts'
 import { queries, queryClient } from '../../lib/queries.ts'
 import { toast } from '../../lib/toast.ts'
@@ -208,12 +208,12 @@ function OffsiteForm({ saved }: { saved: OffsiteSettings }) {
 
 function FindBackups({ bucket }: { bucket: string }) {
   const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<ApiError | number | null>(null)
+  const [result, setResult] = useState<ApiError | FoundOffsite | null>(null)
   const find = async () => {
     setBusy(true)
     setResult(null)
     try {
-      setResult((await api<{ found: number }>('POST', '/settings/offsite/find')).found)
+      setResult(await api<FoundOffsite>('POST', '/settings/offsite/find'))
     } catch (error) {
       setResult(toApiError(error))
     } finally {
@@ -229,16 +229,31 @@ function FindBackups({ bucket }: { bucket: string }) {
         Look for backups
       </Button>
       <div className="mt-3">
-        {typeof result === 'number' && (
-          <Notice state="good" role="status">
-            <p>
-              {result === 0
-                ? 'There is nothing new. Everything in the storage is already in the list.'
-                : `${plural(result, 'backup')} added to the list.`}
-            </p>
+        {result instanceof Error && <Problem error={result} />}
+        {result && !(result instanceof Error) && (
+          <Notice state={result.skipped > 0 ? 'warn' : 'good'} role="status">
+            {result.found > 0 && (
+              <p>
+                {plural(result.found, 'backup')} found. {result.found === 1 ? 'It is' : 'They are'} in the
+                list now, under{' '}
+                <Link to="/backups" className="link">
+                  Backups
+                </Link>
+                .
+              </p>
+            )}
+            {result.found + result.skipped === 0 && (
+              <p>There is nothing new. Everything in the storage is already in the list.</p>
+            )}
+            {result.example && (
+              <p className={result.found > 0 ? 'mt-2' : ''}>
+                {plural(result.skipped, 'backup')} could not be added
+                {result.skipped === 1 ? ': ' : ', for example '}
+                <span className="font-mono break-all">{result.example.key}</span>. {result.example.reason}
+              </p>
+            )}
           </Notice>
         )}
-        {result instanceof Error && <Problem error={result} />}
       </div>
     </Section>
   )

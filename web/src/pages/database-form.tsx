@@ -247,13 +247,11 @@ function NewDatabase() {
   const form = useForm(
     NEW,
     async (value) => {
-      const skip = unchecked.current
-      unchecked.current = false
       // What an earlier attempt found would hide what is wrong now.
       connection.clear()
       // Without these there is nothing to connect to, so let the server name what is missing.
       const complete = value.name && value.host && value.dbname && value.username
-      if (!skip && complete && !(await connection.test(value))) throw new ConnectionFailed()
+      if (!unchecked.current && complete && !(await connection.test(value))) throw new ConnectionFailed()
       return api<Database>('POST', '/databases', value)
     },
     (database) => {
@@ -285,7 +283,9 @@ function NewDatabase() {
               <Button
                 onClick={() => {
                   unchecked.current = true
-                  void form.submit()
+                  void form.submit().finally(() => {
+                    unchecked.current = false
+                  })
                 }}
               >
                 Save without a connection

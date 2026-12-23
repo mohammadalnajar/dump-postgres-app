@@ -13,6 +13,7 @@ import { newCode } from './lib/ids.ts'
 import { lockFolder } from './lib/lock.ts'
 import { log, setLogLevel } from './lib/log.ts'
 import { appVersion } from './lib/system.ts'
+import { noticeMissingCopies } from './offsite/find.ts'
 import { cleanSandboxes, sandboxProblem } from './pg/sandbox.ts'
 import type { Toolbox } from './pg/tools.ts'
 import { createServices, type Services } from './services.ts'
@@ -85,7 +86,9 @@ async function run(services: Services, unlock: () => void): Promise<RunningApp> 
 
   runner.start()
   scheduler.start()
-  const daily = setInterval(() => housekeeping(services), DAY)
+  const stopping = new AbortController()
+  const daily = setInterval(() => void housekeeping(services, stopping.signal), DAY)
+  void housekeeping(services, stopping.signal)
 
   return {
     services,
@@ -95,6 +98,7 @@ async function run(services: Services, unlock: () => void): Promise<RunningApp> 
     setupCode,
     stop: async () => {
       clearInterval(daily)
+      stopping.abort()
       scheduler.stop()
       const closed = new Promise<void>((resolve) => server.close(() => resolve()))
       if ('closeAllConnections' in server) server.closeAllConnections()
@@ -137,7 +141,8 @@ function reportTools({ toolbox }: Services): void {
   if (problem) log.warn('test restores are not available', { reason: problem })
 }
 
-function housekeeping({ audit, backups, runs, sessions }: Services): void {
+async function housekeeping(services: Services, signal: AbortSignal): Promise<void> {
+  const { audit, backups, runs, sessions } = services
   try {
     sessions.removeExpired()
     audit.trim()
@@ -146,6 +151,11 @@ function housekeeping({ audit, backups, runs, sessions }: Services): void {
     if (missing > 0) log.warn(`${plural(missing, 'backup file')} disappeared`)
   } catch (error) {
     log.error('housekeeping failed', { reason: errorMessage(error) })
+  }
+  try {
+    await noticeMissingCopies(services, signal)
+  } catch (error) {
+    if (!signal.aborted) log.warn('could not check the off-site copies', { reason: errorMessage(error) })
   }
 }
 

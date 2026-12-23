@@ -22,6 +22,8 @@ export class AppError extends Error {
 
 export const notFound = (what: string) => new AppError(404, 'not-found', `${what} was not found.`)
 
+/** What went wrong, and what to do about it when that is known. */
 export function errorMessage(error: unknown): string {
+  if (error instanceof AppError && error.hint) return `${error.message} ${error.hint}`
   return error instanceof Error ? error.message : String(error)
 }

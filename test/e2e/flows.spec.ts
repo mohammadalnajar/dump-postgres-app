@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { currentStep, totpCode } from '../../server/lib/totp.ts'
 import { DEFAULT_DUMP_OPTIONS } from '../../shared/options.ts'
-import { startWebReceiver } from '../helpers/receivers.ts'
+import { startStorage, startWebReceiver } from '../helpers/receivers.ts'
 import { addDatabase, expect, looksRight, ready, test, USER } from './fixtures.ts'
 
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
@@ -328,6 +328,51 @@ test('saving goes wrong in plain sight, and never twice', async ({ page, fresh, 
   await expect(page.getByText(/The schedule is on\. The first backup could not be started/)).toBeVisible()
   expect(await fresh.api('GET', `/schedules?database=${id}`)).toHaveLength(1)
   expect(complaints.splice(0).every((text) => text.includes('status of 502'))).toBe(true)
+})
+
+test('on a new server, the backups in the storage are found again', async ({ page, fresh }) => {
+  const storage = await startStorage()
+  try {
+    // What another server left there: two backups, one of them in the archive of the storage.
+    for (const [day, name] of ['01', '02'].entries()) {
+      const about = {
+        id: `bak_lost0000000${name}0`,
+        createdAt: `2026-12-${name}T03:00:00.000Z`,
+        database: { name: 'Lost shop', host: 'db', port: 5432, dbname: 'shop' },
+        ...{ schedule: 'Every night', compression: 'gzip', sizeBytes: 4 + day, sha256: null },
+        ...{ serverVersion: null, toolVersion: null, encoding: null, contents: null },
+      }
+      const key = `/box/postgres/lost-shop/lost-shop_202612${name}-030000Z.dump`
+      storage.files.set(key, Buffer.from('PGDMP'))
+      storage.files.set(`${key}.json`, Buffer.from(JSON.stringify(about)))
+      if (name === '01') storage.archived.add(`${key}.json`)
+    }
+
+    await page.goto(`${fresh.url}/settings/offsite`)
+    await page.getByRole('checkbox', { name: 'Keep copies off-site' }).check()
+    await page.getByLabel('Service').selectOption({ label: 'Another service' })
+    await page.getByLabel('Address (endpoint)').fill(storage.url)
+    await page.getByLabel('Bucket', { exact: true }).fill('box')
+    await page.getByLabel('Folder in the bucket').fill('postgres')
+    await page.getByLabel('Access key').fill('key')
+    await page.getByLabel('Secret key', { exact: true }).fill('secret')
+    await looksRight(page, 'off-site storage filled in')
+    await button(page, 'Test and save').click()
+    await expect(heading(page)).toHaveText('Settings')
+
+    await page.goto(`${fresh.url}/settings/offsite`)
+    await button(page, 'Look for backups').click()
+    const result = page.getByRole('status').filter({ hasText: 'found' })
+    await expect(result).toContainText('1 backup found. It is in the list now')
+    await expect(result).toContainText('1 backup could not be added')
+    await expect(result).toContainText('moved this file to its archive')
+    await looksRight(page, 'found one backup and skipped another')
+    await result.getByRole('link', { name: 'Backups' }).click()
+    await expect(heading(page)).toHaveText('Backups')
+    await expect(page.getByRole('main')).toContainText('Lost shop')
+  } finally {
+    storage.stop()
+  }
 })
 
 test('unsaved changes are not lost by accident', async ({ page, fresh }) => {

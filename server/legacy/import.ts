@@ -226,9 +226,8 @@ export function fiveFields(pattern: string): string {
 
 export function optionsFor(entry: LegacyJob, notes: string[]): DumpOptions {
   const { config } = entry
-  // Version 1 gave these names to pg_dump as patterns, which are read without capitals.
-  const onlySchema = config.onlySchema?.toLowerCase()
-  const excludeSchema = config.excludeSchema?.toLowerCase()
+  const onlySchema = withoutCapitals(config.onlySchema)
+  const excludeSchema = withoutCapitals(config.excludeSchema)
   const portable = config.outputStyle === 'navicat'
   const plain = portable || config.format === 'plain' || config.format === ''
   const options: DumpOptions = {
@@ -257,6 +256,10 @@ export function optionsFor(entry: LegacyJob, notes: string[]): DumpOptions {
     notes.push(`The job “${entry.name}” works a little differently: ${joinWords(changes)}.`)
   return dumpOptions.parse(options)
 }
+
+/** Version 1 gave these names to pg_dump as patterns, in which it reads A to Z as a to z. */
+const withoutCapitals = (name: string | undefined) =>
+  name?.replace(/[A-Z]+/g, (letters) => letters.toLowerCase())
 
 const isExact = (name: string) => !/[*?|[\](){}+.^$"]/.test(name)
 

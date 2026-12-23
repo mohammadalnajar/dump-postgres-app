@@ -43,6 +43,15 @@ export const readManifest = (text: string): Manifest | null => {
   }
 }
 
+/** The database that a backup was made of. Two can have the same address, and then the name decides. */
+export function databaseOf(
+  { host, port, dbname, name }: Manifest['database'],
+  databases: DatabaseRow[],
+): DatabaseRow | undefined {
+  const same = databases.filter((db) => db.host === host && db.port === port && db.dbname === dbname)
+  return same.find((db) => db.name === name) ?? same[0]
+}
+
 /** Format, compression and encryption, judged by the file name. */
 export function kindOf(filename: string): Pick<BackupRow, 'format' | 'compression' | 'encrypted'> | null {
   const encrypted = filename.endsWith('.age') ? 1 : 0
@@ -146,8 +155,7 @@ function describe(
   }
   if (about) {
     row.compression = about.compression
-    const { host, port, dbname } = about.database
-    const database = databases.find((db) => db.host === host && db.port === port && db.dbname === dbname)
+    const database = databaseOf(about.database, databases)
     if (database) Object.assign(row, { database_id: database.id, database_name: database.name })
   }
   return { ...row, ...(about ? {} : ownerOf(name, stamp)) }
@@ -159,8 +167,12 @@ export function removeUnfinishedFiles(dir: string): void {
     const name = basename(path)
     if (!(name.endsWith('.partial') && kindOf(name.slice(0, -8))) && !name.startsWith('.fetched-bak_'))
       continue
-    rmSync(path, { force: true })
-    log.info('removed an unfinished file', { path })
+    try {
+      rmSync(path, { force: true })
+      log.info('removed an unfinished file', { path })
+    } catch (error) {
+      log.warn('could not remove an unfinished file', { path, reason: (error as Error).message })
+    }
   }
 }
 
@@ -183,8 +195,8 @@ export function noticeMissingFiles(backups: Backups): { missing: number; folderE
 
 /** A file that was missing can be put back, or its disk is connected again. Returns the current record. */
 export function noticeReturnedFile(backups: Backups, row: BackupRow): BackupRow {
-  const size = row.local === 1 ? undefined : statSync(backups.file(row), { throwIfNoEntry: false })?.size
-  if (size === undefined) return row
+  const size = row.local === 1 ? null : sizeOf(backups, row)
+  if (size === null) return row
   const isOther = size !== row.size_bytes
   backups.update(row.id, {
     local: 1,
@@ -194,6 +206,16 @@ export function noticeReturnedFile(backups: Backups, row: BackupRow): BackupRow 
   })
   log.info('the file of a backup is back', { path: row.path })
   return backups.require(row.id)
+}
+
+/** Null when there is no file, or when it is in a folder that this app may not read. */
+function sizeOf(backups: Backups, row: BackupRow): number | null {
+  try {
+    const about = statSync(backups.file(row))
+    return about.isFile() ? about.size : null
+  } catch {
+    return null
+  }
 }
 
 function listFiles(dir: string, depth = 1): string[] {

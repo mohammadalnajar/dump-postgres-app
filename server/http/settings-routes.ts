@@ -79,10 +79,10 @@ export function settingsRoutes({ services }: Deps): Hono<AppEnv> {
   })
 
   routes.post('/settings/offsite/find', async (c) => {
-    const found = await findOffsiteBackups(services)
-    note(c, 'offsite.searched', `${found} found`)
+    const result = await findOffsiteBackups(services)
+    note(c, 'offsite.searched', `${result.found} found`)
     bus.emit({ type: 'changed', topics: ['backups', 'databases'] })
-    return c.json({ found })
+    return c.json(result)
   })
 
   // ── Encryption ───────────────────────────────────────────────────────────

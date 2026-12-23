@@ -7,31 +7,38 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { after, before, beforeEach, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { findNewFiles, readManifest } from '../../server/data/find-files.ts'
+import {
+  findNewFiles,
+  noticeReturnedFile,
+  readManifest,
+  removeUnfinishedFiles,
+} from '../../server/data/find-files.ts'
 import { startApp } from '../../server/main.ts'
+import { noticeMissingCopies } from '../../server/offsite/find.ts'
 import { checkArchive } from '../../server/pg/archive.ts'
+import type { StoredOffsite } from '../../server/settings.ts'
 import { DEFAULT_DUMP_OPTIONS } from '../../shared/options.ts'
-import type { Backup, Run } from '../../shared/types.ts'
+import type { Backup, FoundOffsite, Run } from '../../shared/types.ts'
 import { type Client, items, startTestApp, type TestApp } from '../helpers/app.ts'
 import { startPostgres, type TestPostgres } from '../helpers/postgres.ts'
+import { startStorage } from '../helpers/receivers.ts'
 
 /** Things that go wrong around a backup, and must not cost a backup. */
 
 let pg: TestPostgres
 let app: TestApp
 let client: Client
-let store: Awaited<ReturnType<typeof startStore>>
+let store: Awaited<ReturnType<typeof startStorage>>
 
 before(async () => {
   pg = await startPostgres()
-  store = await startStore()
+  store = await startStorage()
   await pg.createDatabase('small', 'CREATE TABLE t (i int); INSERT INTO t SELECT generate_series(1, 90000);')
   await pg.sql('GRANT pg_read_all_data TO app;')
   app = await startTestApp({ toolbox: pg.toolbox })
@@ -44,36 +51,12 @@ after(async () => {
   store?.stop()
 })
 
-/** Just enough of the S3 protocol to write a file, ask for its size and delete it. */
-async function startStore() {
-  const files = new Map<string, Buffer>()
-  const server = createServer(async (request, response) => {
-    const chunks: Buffer[] = []
-    for await (const chunk of request) chunks.push(chunk)
-    const key = request.url!
-    if (request.method === 'PUT') files.set(key, Buffer.concat(chunks))
-    const file = files.get(key)
-    if (request.method === 'DELETE') files.delete(key)
-    if (!file) return response.writeHead(404).end()
-    response.setHeader('Content-Length', request.method === 'PUT' ? 0 : file.length)
-    response.end(request.method === 'GET' ? file : undefined)
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  return {
-    files,
-    endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    stop: () => {
-      server.closeAllConnections()
-      server.close()
-    },
-  }
-}
-
-const switchOffsite = (enabled: boolean) =>
+const switchOffsite = (enabled: boolean, more: Partial<StoredOffsite> = {}) =>
   app.services.settings.set('offsite', {
     ...app.services.settings.get('offsite'),
-    ...{ enabled, endpoint: store.endpoint, region: 'auto', bucket: 'box', prefix: '' },
+    ...{ enabled, endpoint: store.url, region: 'auto', bucket: 'box', prefix: '' },
     ...{ accessKeyId: 'key', secretAccessKey: 'secret', mirrorDeletes: true },
+    ...more,
   })
 
 const addDatabase = async (name: string): Promise<string> => {
@@ -111,18 +94,27 @@ test('databases with almost the same name can be backed up in the same second', 
   assert.equal(files.length, 2)
 })
 
-test('a folder that may not be read does not stop the app', async () => {
+test('a folder without the right permissions does not stop the app', async () => {
   const locked = join(app.dir, 'backups', 'lost+found')
   mkdirSync(locked, { mode: 0o000 })
+  const readOnly = join(app.dir, 'backups', 'read-only')
+  mkdirSync(readOnly)
+  writeFileSync(join(readOnly, 'half.dump.partial'), '')
+  chmodSync(readOnly, 0o555)
+  const [known] = app.services.backups.withLocalFile()
+  const hidden = { ...known!, local: 0, path: 'lost+found/hidden.dump' }
   // Root may read everything, so then somebody else has to look.
   const isRoot = process.geteuid!() === 0
   if (isRoot) for (const dir of [app.dir, join(app.dir, 'backups')]) chmodSync(dir, 0o755)
   if (isRoot) process.seteuid!(65534)
   try {
     assert.deepEqual(findNewFiles(app.services.backups, []), [])
+    assert.equal(noticeReturnedFile(app.services.backups, hidden), hidden)
+    removeUnfinishedFiles(app.services.backups.dir)
   } finally {
     if (isRoot) process.seteuid!(0)
     chmodSync(locked, 0o700)
+    chmodSync(readOnly, 0o700)
   }
 })
 
@@ -268,6 +260,80 @@ test('a file from version 1 can be copied off-site, with a description that has 
   }
 })
 
+/** What the app says about the search for backups in the storage. */
+const search = async (): Promise<FoundOffsite> => {
+  const answer = await client.post<FoundOffsite>('/api/settings/offsite/find')
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  return answer.body
+}
+
+test('strange and archived files in the storage do not get in the way of the others', async () => {
+  switchOffsite(true)
+  const backup = await makeBackup(await addDatabase('Strange names'), { offsite: true })
+  const key = `/box/${backup.path}`
+  const file = store.files.get(key)!
+  const { id: _, ...about } = JSON.parse(store.files.get(`${key}.json`)!.toString())
+  /** Puts a copy in the storage under another name, as if another server had made it. */
+  const put = (path: string, id: string) => {
+    store.files.set(`/box/${path}`, file)
+    const text = JSON.stringify({ ...about, id: `bak_${id.padEnd(14, '0')}` })
+    store.files.set(`/box/${path}.json`, Buffer.from(text))
+  }
+  store.files.clear()
+  put('a/archived.dump', 'archived')
+  store.archived.add('/box/a/archived.dump.json')
+  put('b/../climbing.dump', 'climbing')
+  put('/rootless.dump', 'rootless')
+  put('c/broken.dump', 'broken')
+  store.files.set('/box/c/broken.dump.json', Buffer.from('{'))
+  put('server-1/shop/same.dump', 'server1')
+  put('server-2/shop/same.dump', 'server2')
+
+  // When the storage itself has a problem, it says so instead of skipping everything.
+  store.cutOff.add('/box/c/broken.dump.json')
+  const problem = await client.post('/api/settings/offsite/find')
+  assert.deepEqual([problem.status, problem.body.error.code], [502, 'offsite-unavailable'])
+  store.cutOff.clear()
+
+  const { example, ...counts } = await search()
+  assert.deepEqual(counts, { found: 3, skipped: 3 })
+  assert.equal(example!.key, 'a/archived.dump')
+  assert.match(example!.reason, /moved this file to its archive.+ Take it out of the archive/)
+  app = await app.restart()
+  client = await app.signedIn()
+  for (const id of ['rootless', 'server1', 'server2']) {
+    const found = (await client.get<Backup>(`/api/backups/bak_${id.padEnd(14, '0')}`)).body
+    assert.deepEqual([found.local, found.databaseName], [false, 'Strange names'], id)
+    const download = await client.get(`/api/backups/${found.id}/download`)
+    assert.equal(download.status, 200)
+    assert.ok(file.equals(download.body), id)
+  }
+  assert.equal((await again(backup)).local, true)
+  assert.equal((await search()).found, 0)
+})
+
+test('a list that was made again knows the off-site copies, also after they moved', async () => {
+  switchOffsite(true)
+  store.files.clear()
+  store.archived.clear()
+  const { id, path } = await makeBackup(await addDatabase('New list'), { offsite: true })
+  app.services.db.run('DELETE FROM backups')
+  findNewFiles(app.services.backups, [])
+  const keyOf = () => app.services.backups.require(id).offsite_key
+  assert.equal(keyOf(), null)
+  assert.deepEqual(await search(), { found: 1, skipped: 0, example: null })
+  assert.equal(keyOf(), path)
+
+  // Somebody copied everything to a folder of its own.
+  for (const [key, bytes] of [...store.files]) {
+    store.files.set(key.replace('/box/', '/box/moved/'), bytes)
+    store.files.delete(key)
+  }
+  assert.deepEqual(await search(), { found: 1, skipped: 0, example: null })
+  assert.equal(keyOf(), `moved/${path}`)
+  assert.equal((await search()).found, 0)
+})
+
 test('clean-up does not complain about off-site storage that was switched off', async () => {
   const id = await addDatabase('Switched off')
   const { body: schedule } = await client.post('/api/schedules', {
@@ -297,6 +363,65 @@ test('clean-up does not complain about off-site storage that was switched off', 
   switchOffsite(true)
   assert.equal((await runNow()).status, 'succeeded')
   assert.equal((await items<Backup>(client.get(`/api/backups?database=${id}`))).length, 1)
+})
+
+test('copies that the storage deletes by itself do not stay in the list', async () => {
+  switchOffsite(true, { mirrorDeletes: false })
+  store.files.clear()
+  app.services.db.run('DELETE FROM backups')
+  const id = await addDatabase('Old copies')
+  const { body: schedule } = await client.post('/api/schedules', {
+    ...{ databaseId: id, name: 'Nightly', cron: '0 3 * * *', timezone: 'UTC', enabled: true },
+    ...{ options: DEFAULT_DUMP_OPTIONS, testRestore: false, offsite: true, heartbeatUrl: null },
+    retention: { keepLast: 2, keepDays: 0, daily: 0, weekly: 0, monthly: 0 },
+  })
+  for (let night = 1; night <= 4; night++) {
+    const run = await client.finished(await client.post(`/api/schedules/${schedule.id}/run`))
+    assert.equal(run.status, 'succeeded', run.log)
+  }
+  /** Where the backups are, the newest first. */
+  const list = () => items<Backup>(client.get(`/api/backups?database=${id}`))
+  const places = async () =>
+    (await list()).map(({ local, offsiteAt }) =>
+      [local && 'here', offsiteAt && 'off-site'].filter(Boolean).join(' and '),
+    )
+  const all = await list()
+  const lose = ({ path }: Backup) => {
+    for (const key of [`/box/${path}`, `/box/${path}.json`]) store.files.delete(key)
+  }
+  assert.deepEqual(await places(), ['here and off-site', 'here and off-site', 'off-site', 'off-site'])
+
+  // The rules no longer keep the oldest one, so nobody misses it. The app notices when it starts.
+  const kept = new Map(store.files)
+  lose(all[3]!)
+  app = await app.restart()
+  client = await app.signedIn()
+  for (let tries = 0; tries < 100 && (await list()).length === 4; tries++) await sleep(50)
+  assert.deepEqual(await places(), ['here and off-site', 'here and off-site', 'off-site'])
+
+  // One that should still be there is shown as missing.
+  lose(all[1]!)
+  unlinkSync(fileOf(all[1]!))
+  app.services.backups.update(all[1]!.id, { local: 0 })
+  await noticeMissingCopies(app.services)
+  assert.deepEqual(await places(), ['here and off-site', '', 'off-site'])
+
+  // What is there again is found again.
+  for (const [key, bytes] of kept) store.files.set(key, bytes)
+  assert.equal((await search()).found, 2)
+  assert.deepEqual(await places(), ['here and off-site', 'off-site', 'off-site', 'off-site'])
+
+  // After the folder was changed, the copies in the old one can still be used.
+  switchOffsite(true, { prefix: 'other' })
+  const copied = await client.finished(await client.post(`/api/backups/${all[0]!.id}/offsite`))
+  assert.equal(copied.status, 'succeeded', copied.log)
+  await noticeMissingCopies(app.services)
+  assert.deepEqual(await places(), ['here and off-site', 'off-site', 'off-site', 'off-site'])
+
+  // An empty bucket is another bucket, and not the end of every copy.
+  store.files.clear()
+  await noticeMissingCopies(app.services)
+  assert.deepEqual(await places(), ['here and off-site', 'off-site', 'off-site', 'off-site'])
 })
 
 test('asking only for the size of a download opens no file', async () => {

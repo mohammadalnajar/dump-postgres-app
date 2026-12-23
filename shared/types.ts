@@ -261,6 +261,14 @@ export interface OffsiteSettings {
   mirrorDeletes: boolean
 }
 
+/** What a search for backups in the off-site storage gave. */
+export interface FoundOffsite {
+  found: number
+  /** Backups that could not be added to the list, and why the first of them could not. */
+  skipped: number
+  example: { key: string; reason: string } | null
+}
+
 export interface EncryptionSettings {
   enabled: boolean
   recipient: string | null

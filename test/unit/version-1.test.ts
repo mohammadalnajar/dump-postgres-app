@@ -66,6 +66,8 @@ test('what works differently is said out loud', () => {
 test('names of schemas are read as pg_dump read them, without capitals', () => {
   const options = optionsFor(job({ format: 'custom', onlySchema: 'Sales', excludeSchema: 'LOGS' }), [])
   assert.deepEqual([options.includeSchemas, options.excludeSchemas], [['sales'], ['logs']])
+  // Only A to Z: PostgreSQL leaves other letters as they are.
+  assert.deepEqual(optionsFor(job({ format: 'custom', onlySchema: 'GRÖSSE' }), []).includeSchemas, ['grÖsse'])
 })
 
 test('a clean-up that would have deleted everything now keeps everything', () => {

@@ -74,3 +74,54 @@ export async function startMailReceiver() {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   return { port: (server.address() as AddressInfo).port, mails, stop: () => server.close() }
 }
+
+/**
+ * Off-site storage with just enough of the S3 protocol to write, list, read and
+ * delete files in the bucket "box". It refuses the ones that are archived, and
+ * hangs up on the ones that are cut off.
+ */
+export async function startStorage() {
+  const files = new Map<string, Buffer>()
+  const archived = new Set<string>()
+  const cutOff = new Set<string>()
+  const server = createHttpServer(async (request, response) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    const [key = '', query = ''] = request.url!.split('?')
+    if (query.includes('list-type=2')) {
+      const names = [...files.keys()]
+        .map((name) => name.slice('/box/'.length))
+        .filter((name) => name.startsWith(new URLSearchParams(query).get('prefix') ?? ''))
+      return response.end(
+        `<ListBucketResult>${names.map((name) => `<Key>${name}</Key>`).join('')}</ListBucketResult>`,
+      )
+    }
+    if (cutOff.has(key)) return request.socket.destroy()
+    if (archived.has(key)) {
+      return response.writeHead(403).end('<Error><Code>InvalidObjectState</Code></Error>')
+    }
+    if (request.method === 'PUT') {
+      files.set(key, Buffer.concat(chunks))
+      return response.end()
+    }
+    const file = files.get(key)
+    if (!file) return response.writeHead(404).end()
+    if (request.method === 'DELETE') {
+      files.delete(key)
+      return response.writeHead(204).end()
+    }
+    response.setHeader('Content-Length', file.length)
+    response.end(request.method === 'GET' ? file : undefined)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    files,
+    archived,
+    cutOff,
+    stop: () => {
+      server.closeAllConnections()
+      server.close()
+    },
+  }
+}
