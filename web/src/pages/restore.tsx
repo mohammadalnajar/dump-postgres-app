@@ -69,6 +69,9 @@ interface Values {
   safetyBackup: boolean
 }
 
+const STOP_FIRST =
+  'Stop the programs that use the database first. They can keep the restore waiting, or write to it meanwhile.'
+
 const major = (version: string | null) => Number.parseInt(version ?? '', 10)
 
 /** A name that nobody uses yet, and that still says where it comes from. PostgreSQL allows 63 bytes. */
@@ -127,8 +130,8 @@ function RestoreForm({ backup, databases }: { backup: Backup; databases: Databas
         {onlyRows ? (
           <Notice state="none" title="This backup has only rows, no tables">
             <p>
-              They go into tables that exist already. Nothing is overwritten: if one of these rows is there
-              already, nothing changes at all.
+              They go into tables that exist already. If a row with the same key is there, nothing changes at
+              all. A table without a key would get its rows twice, so empty that one first.
             </p>
           </Notice>
         ) : (
@@ -217,17 +220,16 @@ function RestoreForm({ backup, databases }: { backup: Backup; databases: Databas
               onChange={(safetyBackup) => set({ safetyBackup })}
               hint="Then there is a way back. If this backup fails, the restore does not start."
             />
-            {mode === 'replace' && (
+            {mode === 'replace' ? (
               <Notice state="warn" title={`The tables in ${target.dbname} are overwritten`}>
                 <p>
                   Every table that is in this backup goes back to how it was then, and later changes are lost.
                   Other tables stay as they are.
                 </p>
-                <p className="mt-2">
-                  Stop the programs that use the database first. They can keep the restore waiting, or write
-                  to it meanwhile.
-                </p>
+                <p className="mt-2">{STOP_FIRST}</p>
               </Notice>
+            ) : (
+              <p>{STOP_FIRST}</p>
             )}
             <TextField
               name="confirm"

@@ -15,6 +15,8 @@ import {
   createDatabase,
   dropDatabase,
   listSchemas,
+  raiseCounters,
+  readCounters,
   readToc,
   restoreArchive,
   tableIds,
@@ -209,11 +211,12 @@ const UNREADABLE = {
 
 /** The rows go into tables that exist already: all of them, or none. */
 async function addRows(work: Work, safetyBackup: boolean): Promise<string> {
-  const { job, database, env } = work
+  const { job, database, tools, env } = work
   if (safetyBackup) await backUpFirst(work)
   const rows = formatContents(work.scan)
   await job.step('restore', async (say) => {
     const startedAt = Date.now()
+    const counters = await readCounters(tools, env, job.signal)
     try {
       await run(work, env, { ownership: false, atomic: true })
     } catch (error) {
@@ -224,8 +227,20 @@ async function addRows(work: Work, safetyBackup: boolean): Promise<string> {
           : 'Nothing was changed: the whole restore was undone.',
       )
       throw explainMisfit(error, work)
+    } finally {
+      await raiseCounters(tools, env, counters).catch((error: Error) =>
+        job.warn(
+          `Could not check the counters that number new rows. If a new row fails because its number is taken, set the sequence of its table higher. ${error.message}`,
+        ),
+      )
     }
-    await analyze(work, env)
+    try {
+      await analyze(work, env)
+    } catch {
+      // Only stopping gets here. Without this message somebody would add the same rows again.
+      job.warn('This was stopped when the new rows were already in place.')
+      return
+    }
     say(`Added ${rows} in ${formatDuration(Date.now() - startedAt)}.`)
   })
   return `Added ${rows} to “${database.dbname}”.${safetyBackup ? SAVED : ''}`

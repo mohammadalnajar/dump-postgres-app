@@ -274,6 +274,12 @@ function ByHand({ backup }: { backup: Backup }) {
         {backup.toolVersion && ` of version ${backup.toolVersion.split('.')[0]} or newer`}:
       </p>
       <Code text={command} label="Copy the command" />
+      {onlyRows && (
+        <p>
+          Do the tables have newer rows too? Then set their sequences higher afterwards, or a new row can get
+          a number that is taken. When this app restores, it takes care of that.
+        </p>
+      )}
       {backup.encrypted && (
         <>
           <p>

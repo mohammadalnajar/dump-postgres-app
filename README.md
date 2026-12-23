@@ -104,7 +104,7 @@ The [changelog](CHANGELOG.md) has the whole list of what changed.
 
 Open a backup and choose **Restore**. A new database is the safe way: look at the result first, and then let your program use it.
 
-A backup of a part of a database says what it does not have. One with only the rows goes into tables that exist already: all of its rows, or none.
+A backup of a part of a database says what it does not have. One with only the rows goes into tables that exist already: all of its rows, or none. The numbers that new rows get (sequences) do not go back.
 
 You are never tied to this app. Every backup is a normal PostgreSQL file, and its page shows the exact command to restore it by hand:
 

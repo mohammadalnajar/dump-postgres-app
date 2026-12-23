@@ -230,6 +230,35 @@ export async function tableIds(tools: PgTools, env: PgEnv): Promise<string> {
   throw new Error('The server is still busy with it.')
 }
 
+/** The numbers are text, because some do not fit in a number of JavaScript. */
+const COUNTERS_SQL = `
+SELECT coalesce(json_agg(json_build_array(schemaname, sequencename, last_value::text)), '[]')
+FROM pg_sequences WHERE last_value IS NOT NULL;`
+
+/** How far the counters (sequences) are that give every new row its number. */
+export const readCounters = (tools: PgTools, env: PgEnv, signal?: AbortSignal): Promise<string> =>
+  runSql(tools, env, COUNTERS_SQL, { signal })
+
+/**
+ * Old rows bring the counters along as they were then. In a table that has newer
+ * rows too, the next one would get a number that is taken. So a counter that is
+ * lower than before goes back up. This is also needed when the rows were not
+ * added after all: PostgreSQL undoes everything, but not a change to a counter.
+ */
+export async function raiseCounters(tools: PgTools, env: PgEnv, before: string): Promise<void> {
+  await runSql(
+    tools,
+    env,
+    `SELECT setval(format('%I.%I', schemaname, sequencename)::regclass, reached)
+     FROM pg_sequences
+     JOIN (
+       SELECT old ->> 0 AS schemaname, old ->> 1 AS sequencename, (old ->> 2)::bigint AS reached
+       FROM json_array_elements('${before.replaceAll("'", "''")}') old
+     ) old USING (schemaname, sequencename)
+     WHERE last_value IS NULL OR CASE WHEN increment_by > 0 THEN last_value < reached ELSE last_value > reached END;`,
+  )
+}
+
 /** What can come before the first object of a backup: comments and settings, but never data. */
 const TOP_LINE = /^(?:--.*|SET \w+ = .*;|SELECT pg_catalog\.set_config\(.*\);|\\restrict [A-Za-z0-9]+)?\r?\n$/
 
