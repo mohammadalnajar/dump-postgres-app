@@ -6,6 +6,8 @@ import { LOG_LEVELS, type LogLevel } from './lib/log.ts'
 
 export interface Config {
   port: number
+  /** The port to mention to people. In Docker the port outside the container can be another one. */
+  shownPort: number
   host: string
   /** '' at the root, or '/sub/path' without a trailing slash. */
   basePath: string
@@ -53,8 +55,12 @@ export function loadConfig(env: Env = process.env, root = resolve(import.meta.di
   const password = env.AUTH_PASSWORD || undefined
   const problem = firstUserProblem(username, password)
 
+  const appPort = number('APP_PORT', 0, 0, 65535)
+  const port = number('PORT', appPort || 8080, 0, 65535)
+
   return {
-    port: number('PORT', number('APP_PORT', 8080, 0, 65535), 0, 65535),
+    port,
+    shownPort: appPort || port,
     host: text('HOST') ?? '127.0.0.1',
     basePath: normalizeBasePath(text('APP_BASE_PATH')),
     title: text('APP_TITLE') ?? 'Postgres Backup',

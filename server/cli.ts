@@ -3,11 +3,13 @@ import { createInterface } from 'node:readline/promises'
 import { Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { loadConfig } from './config.ts'
+import { AppError } from './lib/errors.ts'
+import { inContainer } from './lib/system.ts'
 import { decryptStream } from './pg/encryption.ts'
 import { Toolbox } from './pg/tools.ts'
 import { createServices } from './services.ts'
 
-const HELP = `Usage: npm run admin -- <command>
+const HELP = `Usage: ${inContainer ? 'node server/cli.ts' : 'npm run admin --'} <command>
 
   reset-password            Choose a new password, switch off two-factor sign-in, and sign out everywhere
   decrypt <file> <target>   Decrypt an encrypted backup with the keys of this installation
@@ -35,7 +37,8 @@ async function main([command, ...args]: string[]): Promise<void> {
     await accounts.setPassword(user, await askSecret(`New password for ${user.username}: `))
     accounts.disableTotp(user)
     sessions.removeOthers(user.id, null)
-    throttle.clear([['account', user.username.toLowerCase()]])
+    // Whoever forgot a password has tried a few, and would still be locked out for a while.
+    throttle.clearAll()
     audit.add({ actor: 'command line', action: 'password.reset', target: user.username })
     db.close()
     console.log(`The password of ${user.username} was changed, and two-factor sign-in is off.`)
@@ -56,9 +59,11 @@ async function main([command, ...args]: string[]): Promise<void> {
   }
 }
 
+process.umask(0o077)
 try {
   await main(process.argv.slice(2))
 } catch (error) {
   console.error((error as Error).message)
+  if (error instanceof AppError && error.hint) console.error(error.hint)
   process.exitCode = 1
 }

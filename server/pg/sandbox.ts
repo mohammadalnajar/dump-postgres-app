@@ -15,13 +15,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { formatBytes, joinWords, plural } from '../../shared/format.ts'
-import { AppError } from '../lib/errors.ts'
+import { errorMessage } from '../lib/errors.ts'
 import { log } from '../lib/log.ts'
 import type { ArchiveSource } from './archive.ts'
 import { baseEnv, type PgEnv, quoteIdent } from './connection.ts'
 import { runSql } from './probe.ts'
-import { runPg, startPg } from './process.ts'
-import { restoreArchive } from './restore.ts'
+import { PgProcessError, runPg, startPg } from './process.ts'
+import { psqlProblem, restoreArchive } from './restore.ts'
 import { readErrors } from './restore-errors.ts'
 import type { ScanResult } from './sql-scanner.ts'
 import { majorOf, type PgTools, type Toolbox } from './tools.ts'
@@ -92,6 +92,8 @@ export async function testRestore(toolbox: Toolbox, dir: string, request: TestRe
     )
   }
 
+  const oldTools = request.source.format === 'plain' ? psqlProblem(tools) : null
+  if (oldTools) return skip(oldTools)
   if (!isOurs(dir)) {
     return skip(`The folder ${dir} belongs to another user of this machine. Set SANDBOX_DIR to another one.`)
   }
@@ -104,9 +106,22 @@ export async function testRestore(toolbox: Toolbox, dir: string, request: TestRe
     )
   }
 
-  const server = await Sandbox.start(tools, dir, request)
+  let server: Sandbox
+  try {
+    server = await Sandbox.start(tools, dir, request)
+  } catch (error) {
+    request.signal?.throwIfAborted()
+    return skip(`The temporary PostgreSQL server did not start: ${errorMessage(error)}`)
+  }
   try {
     return await server.test(request)
+  } catch (error) {
+    request.signal?.throwIfAborted()
+    const reason = error instanceof PgProcessError ? error.stderr : errorMessage(error)
+    if (server.isRunning && !SHORTAGE.test(reason)) throw error
+    return skip(
+      'The temporary PostgreSQL server stopped halfway. Usually this machine has too little memory.',
+    )
   } finally {
     await server.stop()
   }
@@ -242,17 +257,12 @@ class Sandbox {
       server?.kill('SIGQUIT')
       rmSync(home, { recursive: true, force: true })
       rmSync(sockets, { recursive: true, force: true })
-      signal?.throwIfAborted()
-      if (error instanceof AppError) throw error
-      throw new AppError(
-        500,
-        'sandbox',
-        `The temporary PostgreSQL server did not start: ${(error as Error).message}`,
-        {
-          cause: error,
-        },
-      )
+      throw error
     }
+  }
+
+  get isRunning(): boolean {
+    return this.#server.exitCode === null && this.#server.signalCode === null
   }
 
   async test(request: TestRequest): Promise<TestOutcome> {
@@ -260,7 +270,7 @@ class Sandbox {
     const missing = await this.#prepareExtensions(scan.extensions, signal)
     if (missing.length > 0) {
       return skip(
-        `This backup uses ${missing.length === 1 ? 'the extension' : 'the extensions'} ${joinWords(missing)}, which the test server does not have.`,
+        `This backup uses the ${missing.length === 1 ? 'extension' : 'extensions'} ${joinWords(missing)}, which cannot be used in the test server.`,
       )
     }
 
@@ -282,6 +292,8 @@ class Sandbox {
     const { problems, denied, notes } = readErrors(errors, request.partial)
     if (denied.length > 0)
       notes.push(`Skipped ${plural(denied.length, 'statement')} that only an administrator may run.`)
+    const shortage = problems.find((problem) => SHORTAGE.test(problem))
+    if (shortage) return { ...skip(`This machine could not finish the test: ${shortage}`), notes }
     const counted = JSON.parse(
       await runSql(this.#tools, this.#admin, COUNT_SQL, { signal, timeoutMs: 6 * 3_600_000 }),
     ) as { tables: number; rows: number }
@@ -293,8 +305,8 @@ class Sandbox {
         ? { ...skip(`The test could not be completed. ${message}`), notes }
         : { outcome: 'failed', message, notes }
     }
-    if (counted.tables !== scan.tables || (scan.rows !== null && counted.rows !== scan.rows)) {
-      const inFile = `${plural(scan.tables, 'table')} and ${scan.rows === null ? 'their rows' : plural(scan.rows, 'row')}`
+    if (counted.tables !== scan.tables || (scan.ownRows !== null && counted.rows !== scan.ownRows)) {
+      const inFile = `${plural(scan.tables, 'table')} and ${scan.ownRows === null ? 'their rows' : plural(scan.ownRows, 'row')}`
       return {
         outcome: 'failed',
         message: `The backup has ${inFile}, but ${plural(counted.tables, 'table')} and ${plural(counted.rows, 'row')} arrived.`,
@@ -311,7 +323,7 @@ class Sandbox {
     }
   }
 
-  /** Extensions need an administrator, so they are created up front. Returns the ones that are not available. */
+  /** Extensions need an administrator, so they are created up front. Returns the ones that cannot be used here. */
   async #prepareExtensions(wanted: ScanResult['extensions'], signal?: AbortSignal): Promise<string[]> {
     if (wanted.length === 0) return []
     const available = new Set<string>(
@@ -328,14 +340,20 @@ class Sandbox {
       const makeSchema = schema
         ? `CREATE SCHEMA IF NOT EXISTS ${quoteIdent(schema)}; GRANT ALL ON SCHEMA ${quoteIdent(schema)} TO restorer;`
         : ''
-      await runSql(
-        this.#tools,
-        this.#admin,
-        `${makeSchema} CREATE EXTENSION IF NOT EXISTS ${quoteIdent(name)}${where} CASCADE;`,
-        { signal },
-      )
+      try {
+        await runSql(
+          this.#tools,
+          this.#admin,
+          `${makeSchema} CREATE EXTENSION IF NOT EXISTS ${quoteIdent(name)}${where} CASCADE;`,
+          { signal },
+        )
+      } catch {
+        // It is listed, but something it needs is not installed, such as Python for plpython3u.
+        signal?.throwIfAborted()
+        missing.push(name)
+      }
     }
-    return []
+    return missing
   }
 
   async stop(): Promise<void> {
@@ -372,6 +390,10 @@ BEGIN
 END $$;
 SELECT json_build_object('tables', tables, 'rows', total) FROM pg_temp.count_rows();`
 
+/** Errors that are about this machine and not about the backup. */
+const SHORTAGE =
+  /No space left on device|out of (shared )?memory|Cannot allocate memory|closed the connection unexpectedly|connection to server was lost|crash of another server process|the database system is /
+
 /** Fast rather than safe: a crash only costs a test that can be repeated. */
 const SERVER_SETTINGS = [
   // No network port at all, only the socket in a private folder.
@@ -387,6 +409,10 @@ const SERVER_SETTINGS = [
   'max_connections=20',
   'shared_buffers=64MB',
   'maintenance_work_mem=64MB',
+  // Leaves the other processors to the real work, and needs no shared memory, which containers have little of.
+  'max_parallel_workers_per_gather=0',
+  'max_parallel_maintenance_workers=0',
+  'jit=off',
   'log_min_messages=fatal',
   'log_min_error_statement=panic',
 ]

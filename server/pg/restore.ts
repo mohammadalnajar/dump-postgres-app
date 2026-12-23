@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Transform, type TransformCallback } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { AppError } from '../lib/errors.ts'
 import { type ArchiveSource, openArchive, openSql } from './archive.ts'
 import { baseEnv, type PgEnv, quoteIdent } from './connection.ts'
 import { runSql } from './probe.ts'
@@ -74,11 +75,13 @@ async function restoreCustom(request: RestoreRequest, more: string[]): Promise<v
 
 async function restoreSql(request: RestoreRequest): Promise<void> {
   const { source, tools, env, signal } = request
+  const problem = psqlProblem(tools)
+  if (problem) throw new AppError(422, 'old-psql', problem)
   const args = ['--no-psqlrc', '--no-password', '--quiet', '--file=-']
   if (request.atomic) args.push('--set=ON_ERROR_STOP=1', '--single-transaction')
   const { sql, finished } = await openSql(source, tools, { signal, onProgress: request.onProgress })
   finished.catch((error) => sql.destroy(error))
-  const guarded = sql.pipe(new MetaCommandGuard(understandsRestrict(tools.version)))
+  const guarded = sql.pipe(new MetaCommandGuard())
   sql.on('error', (error) => guarded.destroy(error))
   const restore = startPg({
     tools,
@@ -205,15 +208,9 @@ export async function tableIds(tools: PgTools, env: PgEnv): Promise<string> {
  */
 export class MetaCommandGuard extends Transform {
   readonly #key = randomBytes(24).toString('hex')
-  readonly #supported: boolean
   #start: Buffer | null = Buffer.alloc(0)
   #closing: Buffer | null = null
   #held = Buffer.alloc(0)
-
-  constructor(supported: boolean) {
-    super()
-    this.#supported = supported
-  }
 
   override _transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback): void {
     if (this.#start) {
@@ -228,7 +225,7 @@ export class MetaCommandGuard extends Transform {
   override _flush(callback: TransformCallback): void {
     if (this.#start) this.#open()
     this.push(this.#held)
-    if (this.#supported) this.push(`\n\\unrestrict ${this.#key}\n`)
+    this.push(`\n\\unrestrict ${this.#key}\n`)
     callback()
   }
 
@@ -240,7 +237,7 @@ export class MetaCommandGuard extends Transform {
       text = Buffer.concat([text.subarray(0, found.index), text.subarray(found.index + found[0].length)])
       this.#closing = Buffer.from(`\n\\unrestrict ${found[1]}`)
     }
-    if (this.#supported) this.push(`\\restrict ${this.#key}\n`)
+    this.push(`\\restrict ${this.#key}\n`)
     this.#pass(text)
   }
 
@@ -259,11 +256,14 @@ export class MetaCommandGuard extends Transform {
   }
 }
 
+/** The first releases with \restrict, all from August 2025. */
 const RESTRICT_SINCE: Record<number, number> = { 13: 22, 14: 19, 15: 14, 16: 10, 17: 6 }
 
-export function understandsRestrict(version: string): boolean {
-  const [major = 0, minor = 0] = version.split('.').map(Number)
-  return major >= 18 || minor >= (RESTRICT_SINCE[major] ?? Number.POSITIVE_INFINITY)
+/** Why this psql cannot be trusted with a SQL file, or null when it can. */
+export function psqlProblem({ version }: Pick<PgTools, 'version'>): string | null {
+  const [major = 0, minor = 0] = version.split('.').map((part) => Number.parseInt(part, 10))
+  if (major >= 18 || minor >= (RESTRICT_SINCE[major] ?? Number.POSITIVE_INFINITY)) return null
+  return `The PostgreSQL tools here (${version}) are too old to restore a SQL file safely: they would also run commands that are hidden in the file on this server. Update them first.`
 }
 
 /** Creates an empty database next to the one that `env` points at. */

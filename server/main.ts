@@ -56,7 +56,7 @@ export async function startApp(config: Config, toolbox?: Toolbox): Promise<Runni
     )
   })
   const { port } = server.address() as AddressInfo
-  const address = `http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${port}${config.basePath}`
+  const address = addressOf(config, port)
   log.info(`Postgres Backup ${appVersion} is ready`, { address, timezone: config.timezone })
   if (setupCode.value) {
     log.info(
@@ -84,6 +84,13 @@ export async function startApp(config: Config, toolbox?: Toolbox): Promise<Runni
       services.db.close()
     },
   }
+}
+
+/** Where people find the app. Behind a reverse proxy, only the proxy knows the real name. */
+function addressOf(config: Config, port: number): string {
+  if (config.trustProxy > 0) return `https://your-address${config.basePath}`
+  const host = ['0.0.0.0', '::'].includes(config.host) ? 'localhost' : config.host
+  return `http://${host}:${config.shownPort || port}${config.basePath}`
 }
 
 /** Creates the account from the environment, or returns the code that is needed to create it in the browser. */
@@ -123,6 +130,8 @@ function housekeeping({ audit, backups, runs, sessions }: Services): void {
 }
 
 if (import.meta.main) {
+  // Everything the app writes is for the app alone, also what SQLite creates.
+  process.umask(0o077)
   try {
     const app = await startApp(loadConfig())
     let stopping = false

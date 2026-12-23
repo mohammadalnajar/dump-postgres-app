@@ -2,12 +2,17 @@ const NEWLINE = 10
 const HEAD = 2048
 const TAIL = 64
 
+/** The comment that pg_dump writes above every object: "-- Name: orders; Type: TABLE; Schema: sales; Owner: app" */
+const HEADER = /^-- (?:\w+ for )?Name: (.*); Type: ([A-Z ]+); Schema: (.*); Owner: /
+
 export interface ScanResult {
   /** The file ends the way pg_dump ends it, so nothing was cut off. */
   complete: boolean
   tables: number
   /** Exact number of rows in COPY blocks; null when the file uses INSERT statements. */
   rows: number | null
+  /** The same without tables that an extension brings along, which can hold rows of their own. */
+  ownRows: number | null
   extensions: { name: string; schema: string | null }[]
   /** Made by the "Navicat" mode of version 1, whose output is known to be broken. */
   navicat: boolean
@@ -17,18 +22,28 @@ export interface ScanResult {
  * Reads the SQL text of a dump as it streams by and counts what is in it.
  *
  * Only the start and the end of each line are kept, so a row of any size is
- * fine. Rows inside a COPY block are counted but never looked at: a customer
- * may well have typed "CREATE TABLE" into a text field.
+ * fine. A line only counts below the header it belongs to. Rows, functions and
+ * comments can hold any text, "CREATE TABLE" and "COPY" included.
  */
 export class SqlScanner {
   #head = ''
   #tail = ''
   #inCopy = false
   #sawInsert = false
-  #copyRows = 0
+  #rows = 0
+  #ownRows = 0
   #firstLines = ''
-  #ending = false
-  readonly #result: ScanResult = { complete: false, tables: 0, rows: null, extensions: [], navicat: false }
+  #section = ''
+  #table = ''
+  readonly #ownTables = new Set<string>()
+  readonly #result: ScanResult = {
+    complete: false,
+    tables: 0,
+    rows: null,
+    ownRows: null,
+    extensions: [],
+    navicat: false,
+  }
 
   push(chunk: Buffer): void {
     let start = 0
@@ -46,8 +61,7 @@ export class SqlScanner {
 
   finish(): ScanResult {
     if (this.#head) this.#line()
-    this.#result.complete = this.#ending
-    this.#result.rows = this.#sawInsert ? null : this.#copyRows
+    if (!this.#sawInsert) Object.assign(this.#result, { rows: this.#rows, ownRows: this.#ownRows })
     this.#result.navicat = this.#firstLines.includes('Navicat Premium Data Transfer')
     return this.#result
   }
@@ -67,16 +81,39 @@ export class SqlScanner {
     this.#head = ''
     this.#tail = ''
     if (this.#inCopy) {
-      if (line === '\\.') this.#inCopy = false
-      else this.#copyRows++
+      if (line === '\\.' || line === '\\.\r') this.#inCopy = false
+      else {
+        this.#rows++
+        if (this.#ownTables.has(this.#table)) this.#ownRows++
+      }
       return
     }
     if (this.#firstLines.length < 4000) this.#firstLines += `${line}\n`
-    if (line.startsWith('COPY ') && tail.trimEnd().endsWith('FROM stdin;')) this.#inCopy = true
-    else if (line.startsWith('INSERT INTO ')) this.#sawInsert = true
-    else if (/^CREATE (UNLOGGED )?TABLE /.test(line)) this.#result.tables++
-    else if (line.startsWith('CREATE EXTENSION ')) this.#extension(line)
-    else if (line.startsWith('-- PostgreSQL database dump complete')) this.#ending = true
+    if (line.startsWith('--')) this.#comment(line)
+    else if (line.trim() && !line.startsWith('\\unrestrict ')) this.#statement(line, tail)
+  }
+
+  #comment(line: string): void {
+    const [, name, type, schema] = HEADER.exec(line) ?? []
+    if (type) {
+      this.#section = type
+      this.#table = `${schema}.${name}`
+      if (type === 'TABLE') {
+        this.#result.tables++
+        this.#ownTables.add(this.#table)
+      }
+    } else if (line.startsWith('-- PostgreSQL database dump complete')) {
+      this.#result.complete = true
+    }
+  }
+
+  #statement(line: string, tail: string): void {
+    // Whatever looked like the end was not the end.
+    this.#result.complete = false
+    if (this.#section === 'EXTENSION') this.#extension(line)
+    if (this.#section !== 'TABLE DATA') return
+    if (line.startsWith('INSERT INTO ')) this.#sawInsert = true
+    else if (line.startsWith('COPY ') && tail.trimEnd().endsWith('FROM stdin;')) this.#inCopy = true
   }
 
   #extension(line: string): void {

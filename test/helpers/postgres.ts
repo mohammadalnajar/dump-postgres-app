@@ -187,6 +187,17 @@ export const TRICKY_DATA = `
   CREATE MATERIALIZED VIEW sales.totals AS SELECT customer_id, sum(total) AS total FROM sales.orders GROUP BY 1;
   CREATE FUNCTION sales.order_count(bigint) RETURNS bigint LANGUAGE sql STABLE
     AS $fn$ SELECT count(*) FROM sales.orders WHERE customer_id = $1; $fn$;
+  CREATE FUNCTION sales.looks_like_a_dump() RETURNS text LANGUAGE sql
+    AS $fn$ /*
+CREATE TABLE sales.old_orders (id int);
+INSERT INTO sales.old_orders VALUES (1);
+CREATE EXTENSION postgis;
+COPY sales.old_orders (id) FROM stdin;
+-- PostgreSQL database dump complete
+*/ SELECT 'fine' $fn$;
+  COMMENT ON TABLE sales.orders IS 'Made with
+CREATE TABLE sales.orders (id int);
+COPY sales.orders (id) FROM stdin;';
   GRANT USAGE ON SCHEMA sales TO reader;
   GRANT SELECT ON ALL TABLES IN SCHEMA sales TO reader;
   RESET ROLE;`

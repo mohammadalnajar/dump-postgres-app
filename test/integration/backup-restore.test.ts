@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -146,6 +147,56 @@ test('a failed restore removes the database it created, and never an existing on
   assert.match(damaged.error!.message, /damaged|checksum/)
   assert.equal(await pg.sql("SELECT count(*) FROM pg_database WHERE datname = 'never_there';"), '0')
   assert.equal((await client.get(`/api/backups/${backup.id}`)).body.verification, 'failed')
+})
+
+test('trouble with the test server is not blamed on the backup', async () => {
+  // Only sleeps in the test server, so that there is time to kill it.
+  const target = await pg.createDatabase(
+    'fragile',
+    `SET ROLE app;
+     CREATE TABLE numbers (n int);
+     INSERT INTO numbers VALUES (1);
+     CREATE FUNCTION wait(n int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $$
+     BEGIN
+       IF current_database() = 'restored' THEN PERFORM pg_sleep(60); END IF;
+       RETURN n;
+     END $$;
+     CREATE INDEX ON numbers (wait(n));`,
+  )
+  const { id } = (await client.post('/api/databases', connection(target))).body
+  /** The temporary server and its connection that builds the index, once that has begun. */
+  const findProcesses = () => {
+    const list = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' }).stdout.split('\n')
+    const processes = list.map((line) => line.trim().split(/\s+/))
+    const server = processes.find((words) =>
+      words.join(' ').includes(`-D ${app.services.config.sandboxDir}/`),
+    )
+    const session = processes.find(
+      ([, parent, ...words]) => parent === server?.[0] && /restorer .*CREATE INDEX/.test(words.join(' ')),
+    )
+    return server && session ? { server: Number(server[0]), session: Number(session[0]) } : null
+  }
+  for (const [format, victim] of [
+    ['custom', 'one connection'],
+    ['plain', 'everything'],
+  ]) {
+    const started = await client.post(`/api/databases/${id}/backup`, {
+      options: { ...DEFAULT_DUMP_OPTIONS, format },
+      testRestore: true,
+      offsite: false,
+    })
+    let found = findProcesses()
+    while (!found) {
+      await sleep(50)
+      found = findProcesses()
+    }
+    process.kill(victim === 'everything' ? found.server : found.session, 'SIGKILL')
+    const run = await client.finished(started)
+    assert.equal(run.status, 'warning', `${run.summary}\n${run.log.slice(-1500)}`)
+    assert.match(JSON.stringify(run), /The test restore could not be done\. T/)
+    const backup = (await client.get<Backup>(`/api/backups/${run.backupId}`)).body
+    assert.equal(backup.verification, 'intact', format)
+  }
 })
 
 test('a failed backup leaves no file and no entry behind', async () => {

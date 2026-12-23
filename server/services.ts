@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Accounts } from './auth/accounts.ts'
 import { Audit } from './auth/audit.ts'
@@ -13,6 +13,7 @@ import { Db } from './db/index.ts'
 import { Bus } from './lib/bus.ts'
 import { loadMasterKey, SecretBox } from './lib/crypto.ts'
 import { log } from './lib/log.ts'
+import { inContainer } from './lib/system.ts'
 import { Notifier } from './notify/notifier.ts'
 import { S3 } from './offsite/s3.ts'
 import { Toolbox } from './pg/tools.ts'
@@ -87,6 +88,15 @@ function makeWritable(dir: string): void {
     mkdirSync(dir, { recursive: true, mode: 0o750 })
   } catch (error) {
     throw new Error(`The folder ${dir} cannot be created: ${(error as Error).message}`)
+  }
+  try {
+    accessSync(dir, constants.R_OK | constants.W_OK | constants.X_OK)
+  } catch {
+    const user = `${process.getuid?.()}:${process.getgid?.()}`
+    const advice = inContainer
+      ? `On your machine, make its user the owner: sudo chown -R ${user} data backups`
+      : `Make its user the owner: sudo chown -R ${user} ${dir}`
+    throw new Error(`The app may not write in ${dir}. ${advice}`)
   }
 }
 

@@ -32,8 +32,9 @@ export async function verify(job: Job, services: Services): Promise<string> {
   })
 }
 
-export const toolsFor = (services: Services, row: BackupRow): PgTools =>
-  services.toolbox.forArchive(majorOf(row.tool_version))
+/** An archive is read by the version that fits it, SQL by the newest and safest psql. */
+export const toolsFor = ({ toolbox }: Services, row: BackupRow): PgTools =>
+  row.format === 'plain' ? toolbox.newest : toolbox.forArchive(majorOf(row.tool_version))
 
 /** Reads a whole backup file and records the result. */
 export async function checkFile(

@@ -65,4 +65,8 @@ export class Throttle {
   clear(keys: [Scope, string][]): void {
     for (const [scope, value] of keys) this.#db.run('DELETE FROM throttle WHERE key = ?', `${scope}:${value}`)
   }
+
+  clearAll(): void {
+    this.#db.run('DELETE FROM throttle')
+  }
 }

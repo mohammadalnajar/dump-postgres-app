@@ -56,15 +56,9 @@ export function kindOf(filename: string): Pick<BackupRow, 'format' | 'compressio
 export function legacyStamp(filename: string): { prefix: string; at: number } | null {
   const found = /^(.+)_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)\.\w+$/.exec(filename)
   if (!found) return null
-  const [year, month, day, hour, minute, second] = found.slice(2).map(Number) as [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-  ]
-  const at = new Date(year, month - 1, day, hour, minute, second).getTime()
+  const [year, month, day, hour, minute, second] = found.slice(2)
+  // Without a zone this is local time, which is what version 1 wrote.
+  const at = Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second}`)
   return Number.isNaN(at) ? null : { prefix: found[1]!, at }
 }
 
