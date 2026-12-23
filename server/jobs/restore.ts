@@ -187,11 +187,8 @@ async function fill(work: Work, env: PgEnv, ownership: boolean): Promise<string[
   if (warnings.length > 0) {
     const missing = missingContents(scan, await countRows(tools, env, job.signal))
     if (missing) {
-      throw new AppError(422, 'incomplete', [missing, ...warnings].join(' '), {
-        hint:
-          source.format === 'plain'
-            ? 'Use a backup of the whole database. Or restore this file by hand, into a database that has what is missing.'
-            : 'Use a backup of the whole database. Or first make what is missing in a database, and choose that one under “Replace an existing database”.',
+      throw new AppError(422, 'parts-missing', [missing, ...warnings].join(' '), {
+        hint: adviceForMissing(work),
       })
     }
   }
@@ -199,8 +196,15 @@ async function fill(work: Work, env: PgEnv, ownership: boolean): Promise<string[
   return notes
 }
 
+function adviceForMissing({ scan, source }: Work): string {
+  if (scan.navicat) return 'Version 1 broke this file when it wrote it, so use another backup.'
+  return source.format === 'plain'
+    ? 'Use a backup of the whole database. Or restore this file by hand, into a database that has what is missing.'
+    : 'Use a backup of the whole database. Or first make what is missing in a database, and choose that one under “Replace an existing database”.'
+}
+
 const UNREADABLE = {
-  hint: 'This server answers in another language, so harmless errors cannot be told from real ones. For a user with administrator rights it can be switched to English, so use a connection with one.',
+  hint: 'This server answers in another language, so this app cannot tell a harmless error from a real one. Use a connection with administrator rights: with those, it can ask for English.',
 }
 
 /** The rows go into tables that exist already: all of them, or none. */

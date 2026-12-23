@@ -7,7 +7,7 @@ Backs up your PostgreSQL databases on a schedule, proves that every backup works
   <img src="docs/images/overview-light.webp" alt="The overview says that 2 of 4 databases are not safe. Every database has a row with its state, a strip with the backups of the last 30 days, and a button to back it up now." width="1280">
 </picture>
 
-- **Backs up** on a schedule or with one click, from PostgreSQL 14 to 19.
+- **Backs up** on a schedule or with one click, from PostgreSQL 14 to 19. The whole database, or the parts that you choose.
 - **Tests every backup.** It reads the file back, restores it into a temporary database and counts the rows. You hear about a bad backup on the day it is made, not on the day you need it.
 - **Restores** into a new database, or replaces an existing one. A restore that fails halfway changes nothing.
 - **Keeps what you choose**, for example one a day for a week, one a week for a month, and one a month for a year.
@@ -72,7 +72,7 @@ This creates the Docker networks `proxy` and `db_net` when they are missing, and
 
 Databases in containers go in the network `db_net`. Then their name is enough as a host.
 
-To get a newer version, run these two. The app keeps running while the new one is built.
+To get a newer version, run these two. The app keeps running while the new one is built. Do it every few months, also when nothing is new here: a build always takes the newest PostgreSQL tools and Node.js, and those repair security holes.
 
 ```bash
 make update
@@ -103,6 +103,8 @@ The [changelog](CHANGELOG.md) has the whole list of what changed.
 ## Restore
 
 Open a backup and choose **Restore**. A new database is the safe way: look at the result first, and then let your program use it.
+
+A backup of a part of a database says what it does not have. One with only the rows goes into tables that exist already: all of its rows, or none.
 
 You are never tied to this app. Every backup is a normal PostgreSQL file, and its page shows the exact command to restore it by hand:
 

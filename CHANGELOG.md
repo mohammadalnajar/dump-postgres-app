@@ -15,11 +15,13 @@ Written again from scratch. Version 2 takes over the databases, schedules, passw
 - The limit on wrong passwords could be avoided with a made-up address.
 - `.env` was copied into the Docker image. If you gave an image of version 1 to someone else, replace every password and key that was in your `.env`.
 - The container now runs without any rights and with a read-only disk, and only this machine can open its port.
+- Every build takes the newest PostgreSQL tools. With tools from before August 2026, text in a SQL file could run commands, so the app refuses such files then.
 
 ### Added
 
 - Every backup is read back and restored as a test, in a temporary PostgreSQL server inside the app.
-- Restoring, into a new database or over an existing one, with a safety backup first.
+- Restoring, into a new database or over an existing one, with a safety backup first. A backup with only the rows is added to tables that exist already.
+- A backup of a part of a database says what it does not have, in the list and before a restore.
 - Copies in S3 storage, and finding them again from a new server.
 - Encryption of backup files with a recovery key.
 - Messages by e-mail, Slack, Discord and webhook, and a call to an outside monitor.

@@ -3,7 +3,10 @@
 
 services:
   app:
-    build: .
+    build:
+      context: .
+      # Without this, an old "postgres" image that is on this machine already would lend its old tools to the app.
+      pull: true
     container_name: dump_postgres_app
     env_file:
       - path: .env

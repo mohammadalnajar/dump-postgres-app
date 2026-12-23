@@ -101,7 +101,7 @@ test('a backup of one schema can be restored when its test says so, and only the
     assert.match(tasks.run.error!.hint!, /something from another schema/)
     assert.equal(tasks.backup.verification, 'failed')
     const failed = await client.finished(await intoNew(tasks.backup, 'only_tasks'))
-    assert.equal(failed.error?.code, 'incomplete', why(failed))
+    assert.equal(failed.error?.code, 'parts-missing', why(failed))
     assert.match(failed.error!.message, lost)
     assert.equal(await exists('only_tasks'), false, 'an incomplete database is not left behind')
   }
@@ -222,7 +222,9 @@ test('files from elsewhere are judged by what is in them', async () => {
     )
   file('good.sql', table('a', 'id int', '1\n2\n') + table('b', 'id int', '3\n'))
   file('wrong.sql', table('a', 'id int', '1\nsix\n') + table('b', 'id int', '3\n'))
-  file('navicat.sql', table('a', 'id int', '1\n'), '/*\n Navicat Premium Data Transfer\n*/\n\n\n')
+  const navicatTop = '/*\n Navicat Premium Data Transfer\n*/\n\n\n'
+  file('navicat.sql', table('a', 'id int', '1\n'), navicatTop)
+  file('navicat-lost.sql', table('a', 'id int', '1\n') + table('b', 'id int, is_in gone', ''), navicatTop)
 
   const other = await startTestApp({ dir, toolbox: pg.toolbox })
   try {
@@ -266,6 +268,9 @@ test('files from elsewhere are judged by what is in them', async () => {
     assert.match(restored.run.summary!, /Navicat style, which could change data without an error/)
     assert.equal(await pg.sql('SELECT count(*) FROM public.a;', 'elsewhere'), '1')
     await drop('elsewhere')
+    const lost = await start('navicat-lost.sql', 'restore')
+    assert.equal(lost.run.error?.code, 'parts-missing', why(lost.run))
+    assert.match(lost.run.error!.hint!, /use another backup/)
   } finally {
     await other.stop()
   }
