@@ -1,0 +1,22 @@
+# Once a month, one pull request for each kind of dependency. New releases wait a week first,
+# because most hijacked packages are discovered within days.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups:
+      packages: { patterns: ['*'] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ['*'] }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups:
+      images: { patterns: ['*'] }

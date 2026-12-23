@@ -4,7 +4,7 @@ APP  := dump_postgres_app
 PROD := docker compose -f docker-compose.yml -f docker-compose.prod.yml
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs status ps health reset-password dev check test validate update \
+.PHONY: help up down logs status ps health reset-password dev check test test-image validate update \
         prod build-prod up-prod down-prod restart-prod redeploy-prod deploy-prod setup-networks clean
 
 help: ## Show this list
@@ -76,6 +76,9 @@ test: node_modules ## Every test (needs PostgreSQL on this machine)
 	npm test
 	npm run test:integration
 	npm run test:e2e
+
+test-image: ## The same in Docker, against PostgreSQL 14 to 19
+	npm run test:image
 
 validate: ## Check the settings before a deployment
 	@docker info > /dev/null 2>&1 || { echo "Docker is not running."; exit 1; }

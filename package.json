@@ -16,7 +16,8 @@
     "format": "biome check --write .",
     "test": "node --test \"test/unit/**/*.test.ts\"",
     "test:integration": "node --test --test-concurrency=4 \"test/integration/**/*.test.ts\"",
-    "test:e2e": "playwright test --trace off"
+    "test:e2e": "playwright test --trace off",
+    "test:image": "docker build -t postgres-backup . && scripts/test-image.sh"
   },
   "dependencies": {
     "@hono/node-server": "2.1.13",
