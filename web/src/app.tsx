@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Archive, History, House, LogOut, type LucideIcon, Settings } from 'lucide-react'
 import { useEffect } from 'react'
-import { NavLink, Outlet, ScrollRestoration, useRouteError } from 'react-router'
+import { Link, NavLink, Outlet, ScrollRestoration, useLocation, useRouteError } from 'react-router'
 import { api, onSignedOut } from './lib/api.ts'
 import { useLiveUpdates } from './lib/live.ts'
 import { queries, queryClient } from './lib/queries.ts'
@@ -50,8 +50,13 @@ const MENU: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
 
+/** The pages of a database belong to the overview, which lists them. */
+const isPartOf = (path: string, menu: string) =>
+  `${path}/`.startsWith(menu === '/' ? '/databases/' : `${menu}/`) || path === menu
+
 function SignedIn() {
   useLiveUpdates()
+  const { pathname } = useLocation()
   const { data: session } = useQuery(queries.session)
   const signOut = async () => {
     await api('POST', '/logout')
@@ -82,14 +87,14 @@ function SignedIn() {
             <ul className="flex lg:flex-col lg:gap-1">
               {MENU.map(({ to, label, icon: Icon }) => (
                 <li key={to} className="flex-1">
-                  <NavLink
+                  <Link
                     to={to}
-                    end={to === '/'}
+                    aria-current={isPartOf(pathname, to) ? 'page' : undefined}
                     className="flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-sm text-muted no-underline hover:text-ink lg:min-h-11 lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-base lg:hover:bg-sunken aria-[current=page]:font-semibold aria-[current=page]:text-ink lg:aria-[current=page]:bg-sunken"
                   >
                     <Icon aria-hidden className="size-5" />
                     {label}
-                  </NavLink>
+                  </Link>
                 </li>
               ))}
             </ul>

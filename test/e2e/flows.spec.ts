@@ -333,6 +333,10 @@ test('saving goes wrong in plain sight, and never twice', async ({ page, fresh, 
 test('unsaved changes are not lost by accident', async ({ page, fresh }) => {
   const { id } = await addDatabase(fresh)
   await page.goto(`${fresh.url}/databases/${id}/edit`)
+  await expect(page.getByRole('navigation').getByRole('link', { name: 'Overview' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
   await page.getByLabel('Name').fill('Other things')
   await link(page, 'Backups').click()
   const dialog = page.getByRole('dialog', { name: 'Leave without saving?' })
