@@ -1,72 +1,66 @@
-# Production Dockerfile with alternative registry support
-# Use this if Docker Hub authentication fails
+# syntax=docker/dockerfile:1
 
-# --- Builder Stage ---
-FROM node:20-alpine AS builder
-
-RUN apk add --no-cache bash
-
+# ── The web pages ────────────────────────────────────────────────────────────
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
 WORKDIR /app
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci
+COPY tsconfig.json vite.config.ts ./
+COPY shared shared
+COPY web web
+RUN npm run build
 
-# Copy package files
-COPY package*.json ./
-
-# Copy application code
-COPY src ./src
-COPY scripts ./scripts
-
-# Skip postinstall scripts during Docker builds
-ENV IN_DOCKER=true
-
-# Install dependencies
-RUN npm ci --only=production && npm cache clean --force
-
-
-# --- Production Stage ---
-FROM node:20-alpine AS runner
-
+# ── The packages the server needs. All of them are plain JavaScript. ─────────
+FROM --platform=$BUILDPLATFORM node:26-alpine AS packages
 WORKDIR /app
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci --omit=dev
 
-ENV NODE_ENV=production
+# ── PostgreSQL and Node.js ───────────────────────────────────────────────────
+FROM node:26-alpine AS node
+FROM postgres:14-alpine AS pg14
+FROM postgres:15-alpine AS pg15
+FROM postgres:16-alpine AS pg16
+FROM postgres:17-alpine AS pg17
+FROM postgres:18-alpine AS pg18
 
-# Install runtime dependencies
-RUN apk add --no-cache \
-    postgresql17-client \
-    curl \
-    bash \
-    ca-certificates \
-    dumb-init \
-    && rm -rf /var/cache/apk/*
+# The complete server is for test restores: the app starts one, restores a backup into it and throws it away.
+FROM postgres:19-alpine AS system
+# Leave out what is never used here, above all the JIT compiler of 190 MB.
+RUN rm -rf /usr/lib/libLLVM* /usr/local/lib/postgresql/llvmjit* /usr/local/lib/postgresql/bitcode \
+      /usr/local/lib/postgresql/pgxs /usr/local/lib/*.a /usr/local/include /usr/local/share/man /usr/local/share/doc \
+      /usr/local/bin/docker-* /usr/local/bin/gosu /docker-entrypoint-initdb.d /var/lib/postgresql \
+    && cd /usr/local/bin && ls | grep -vxE 'initdb|postgres|pg_dump|pg_restore|psql' | xargs rm
+COPY --from=node /usr/local/bin/node /usr/local/bin/
+COPY --from=node /usr/lib/libatomic.so.1 /usr/lib/
+# pg_dump refuses a server that is newer than itself, and an older pg_dump writes files that older servers can read.
+COPY --from=pg14 /usr/local/bin/pg_dump /usr/local/bin/pg_restore /usr/local/bin/psql /opt/pg/14/bin/
+COPY --from=pg15 /usr/local/bin/pg_dump /usr/local/bin/pg_restore /usr/local/bin/psql /opt/pg/15/bin/
+COPY --from=pg16 /usr/local/bin/pg_dump /usr/local/bin/pg_restore /usr/local/bin/psql /opt/pg/16/bin/
+COPY --from=pg17 /usr/local/bin/pg_dump /usr/local/bin/pg_restore /usr/local/bin/psql /opt/pg/17/bin/
+COPY --from=pg18 /usr/local/bin/pg_dump /usr/local/bin/pg_restore /usr/local/bin/psql /opt/pg/18/bin/
+RUN addgroup -g 1001 app && adduser -D -H -h /app -u 1001 -G app app \
+    && mkdir -p /app/data /app/backups /sandbox && chown app:app /app/data /app/backups /sandbox
+# Stop here when a library is missing, and not when the first backup runs.
+RUN node --version && for bin in /usr/local/bin /opt/pg/*/bin; do \
+      for program in pg_dump pg_restore psql; do "$bin/$program" --version || exit 1; done; done
+USER app
+RUN initdb -D /tmp/try --no-sync > /dev/null && rm -r /tmp/try
 
-# Create non-root user
-RUN addgroup -g 1001 -S nodejs && \
-    adduser -S nodejs -u 1001 -G nodejs
-
-# Copy from builder
-COPY --from=builder --chown=nodejs:nodejs /app/node_modules ./node_modules
-COPY --from=builder --chown=nodejs:nodejs /app/src ./src
-COPY --from=builder --chown=nodejs:nodejs /app/scripts ./scripts
-COPY --chown=nodejs:nodejs package*.json ./
-
-# Create required directories
-RUN mkdir -p /app/backups /app/logs && \
-    chown -R nodejs:nodejs /app && \
-    chmod 750 /app/backups /app/logs
-
-RUN mkdir -p /app/data && \
-    chown -R nodejs:nodejs /app/data && \
-    chmod 700 /app/data
-
-# Switch to non-root user
-USER nodejs
-
-# Expose port
+# ── The image ────────────────────────────────────────────────────────────────
+# Only the files of the official image, without its extra volume and its start-up script that needs root.
+FROM scratch
+COPY --from=system / /
+WORKDIR /app
+COPY --from=packages /app/node_modules node_modules
+COPY --from=web /app/dist/web dist/web
+COPY package.json ./
+COPY shared shared
+COPY server server
+ENV PATH=/usr/local/bin:/usr/bin:/bin NODE_ENV=production HOST=0.0.0.0 PORT=8080 \
+    DATA_DIR=/app/data BACKUP_DIR=/app/backups SANDBOX_DIR=/sandbox
+USER app
 EXPOSE 8080
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-    CMD curl -f http://localhost:8080/health || exit 1
-
-# Use dumb-init for proper signal handling
-ENTRYPOINT ["dumb-init", "--"]
-CMD ["node", "src/server.js"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
+  CMD wget -q -O /dev/null "http://127.0.0.1:$PORT/health" || exit 1
+CMD ["node", "server/main.ts"]
