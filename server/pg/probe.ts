@@ -38,6 +38,9 @@ export interface Probe {
   encoding: string
   encrypted: boolean
   canCreateDatabase: boolean
+  /** Whether its messages can be read by this app. An administrator can ask for English ones. */
+  speaksEnglish: boolean
+  isSuperuser: boolean
 }
 
 const PROBE_SQL = `
@@ -47,7 +50,9 @@ SELECT json_build_object(
   'sizeBytes', pg_database_size(d.oid),
   'encoding', pg_encoding_to_char(d.encoding),
   'encrypted', EXISTS (SELECT 1 FROM pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl),
-  'canCreateDatabase', (SELECT rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user)
+  'canCreateDatabase', (SELECT rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user),
+  'speaksEnglish', current_setting('lc_messages') ~* '^(C$|C\\.|POSIX|en)',
+  'isSuperuser', (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
 ) FROM pg_database d WHERE d.datname = current_database();`
 
 export async function probe(toolbox: Toolbox, env: PgEnv, signal?: AbortSignal): Promise<Probe> {
@@ -80,6 +85,99 @@ SELECT coalesce(json_agg(t), '[]') FROM (
 
 export async function listTables(tools: PgTools, env: PgEnv, signal?: AbortSignal): Promise<TableInfo[]> {
   return JSON.parse(await runSql(tools, env, TABLES_SQL, { signal }))
+}
+
+export interface RowCount {
+  tables: number
+  /** Null when this user may not see all of them. */
+  rows: number | null
+}
+
+/** Really reads every row, which also shows that the tables can be read. */
+const COUNT_SQL = `
+CREATE FUNCTION pg_temp.count_rows(OUT tables bigint, OUT total bigint) LANGUAGE plpgsql AS $$
+DECLARE
+  entry record;
+  found bigint;
+BEGIN
+  tables := 0;
+  total := 0;
+  FOR entry IN
+    SELECT c.oid::regclass AS name,
+      has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT')
+        AND NOT row_security_active(c.oid) AS readable
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r', 'p') AND ${USER_OBJECT}
+  LOOP
+    found := NULL;
+    IF entry.readable THEN
+      EXECUTE format('SELECT count(*) FROM ONLY %s', entry.name) INTO found;
+    END IF;
+    tables := tables + 1;
+    total := total + found;
+  END LOOP;
+END $$;
+SELECT json_build_object('tables', tables, 'rows', total) FROM pg_temp.count_rows();`
+
+export async function countRows(tools: PgTools, env: PgEnv, signal?: AbortSignal): Promise<RowCount> {
+  return JSON.parse(await runSql(tools, env, COUNT_SQL, { signal, timeoutMs: 6 * 3_600_000 }))
+}
+
+/**
+ * Which schemas have something that is built on an extension: the type of a
+ * column, a default value, an index. It starts from the extensions, because they
+ * are small. Asking every table what it needs takes minutes in a large database.
+ */
+const EXTENSIONS_IN_USE_SQL = `
+WITH members AS (
+  SELECT m.classid, m.objid, e.extname
+  FROM pg_extension e JOIN pg_depend m
+    ON m.refclassid = 'pg_extension'::regclass AND m.refobjid = e.oid AND m.deptype = 'e'
+  WHERE e.extname <> 'plpgsql'
+), parts AS (
+  SELECT classid, objid, extname FROM members
+  UNION ALL
+  -- An array of such a type is not a member itself.
+  SELECT m.classid, t.typarray, m.extname
+  FROM members m JOIN pg_type t ON t.oid = m.objid
+  WHERE m.classid = 'pg_type'::regclass AND t.typarray <> 0
+), users AS (
+  SELECT DISTINCT d.classid, d.objid, p.extname
+  FROM parts p JOIN pg_depend d ON d.refclassid = p.classid AND d.refobjid = p.objid AND d.deptype = 'n'
+  WHERE NOT EXISTS (SELECT 1 FROM members m WHERE m.classid = d.classid AND m.objid = d.objid)
+)
+SELECT coalesce(json_agg(found), '[]') FROM (
+  SELECT DISTINCT n.nspname AS schema, u.extname AS extension
+  FROM users u
+  JOIN LATERAL (
+    SELECT relnamespace AS schema FROM pg_class WHERE u.classid = 'pg_class'::regclass AND oid = u.objid
+    UNION ALL SELECT typnamespace FROM pg_type WHERE u.classid = 'pg_type'::regclass AND oid = u.objid
+    UNION ALL SELECT pronamespace FROM pg_proc WHERE u.classid = 'pg_proc'::regclass AND oid = u.objid
+    UNION ALL SELECT connamespace FROM pg_constraint WHERE u.classid = 'pg_constraint'::regclass AND oid = u.objid
+    UNION ALL SELECT cfgnamespace FROM pg_ts_config WHERE u.classid = 'pg_ts_config'::regclass AND oid = u.objid
+    UNION ALL SELECT dictnamespace FROM pg_ts_dict WHERE u.classid = 'pg_ts_dict'::regclass AND oid = u.objid
+    UNION ALL SELECT c.relnamespace FROM pg_class c WHERE c.oid = CASE u.classid
+      WHEN 'pg_attrdef'::regclass THEN (SELECT adrelid FROM pg_attrdef WHERE oid = u.objid)
+      WHEN 'pg_rewrite'::regclass THEN (SELECT ev_class FROM pg_rewrite WHERE oid = u.objid)
+      WHEN 'pg_trigger'::regclass THEN (SELECT tgrelid FROM pg_trigger WHERE oid = u.objid)
+      WHEN 'pg_policy'::regclass THEN (SELECT polrelid FROM pg_policy WHERE oid = u.objid)
+    END
+  ) o ON true
+  JOIN pg_namespace n ON n.oid = o.schema
+) found;`
+
+/** The extensions that these schemas cannot do without. */
+export async function extensionsFor(
+  tools: PgTools,
+  env: PgEnv,
+  schemas: string[],
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const inUse: { schema: string; extension: string }[] = JSON.parse(
+    await runSql(tools, env, EXTENSIONS_IN_USE_SQL, { signal }),
+  )
+  const needed = inUse.filter(({ schema }) => schemas.includes(schema)).map(({ extension }) => extension)
+  return [...new Set(needed)].sort()
 }
 
 const ACCESS_SQL = `

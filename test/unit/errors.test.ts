@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { AppError } from '../../server/lib/errors.ts'
 import { type ErrorContext, explain } from '../../server/pg/errors.ts'
+import { PgProcessError } from '../../server/pg/process.ts'
 
 const context: ErrorContext = { host: 'db', port: 5432, username: 'app', inContainer: true }
 const fatal = (text: string) =>
@@ -124,6 +125,18 @@ test('an unknown message is shown as it is, without the noise around it', () => 
   )
   assert.deepEqual([found.code, found.message], ['unknown', 'something new went wrong'])
   assert.equal(explain(new Error(''), context).message, 'Something went wrong.')
+})
+
+test('an unknown error in another language is shown without the noise as well', () => {
+  const found = explain(
+    new PgProcessError(
+      'psql',
+      3,
+      'psql:<stdin>:7: FEHLER:  42704: Typ »farbe« existiert nicht\nLINE 1: CREATE TABLE a (b farbe);\n                          ^\nLOCATION:  typenameType, parse_type.c:270\n',
+    ),
+    context,
+  )
+  assert.deepEqual([found.code, found.message], ['unknown', 'Typ »farbe« existiert nicht'])
 })
 
 test('our own errors keep their words', () => {

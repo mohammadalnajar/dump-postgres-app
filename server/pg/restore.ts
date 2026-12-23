@@ -97,11 +97,20 @@ async function restoreSql(
   const { source, tools, env, signal, onProgress } = request
   const problem = psqlProblem(tools)
   if (problem) throw new AppError(422, 'old-psql', problem)
-  const args = ['--no-psqlrc', '--no-password', '--quiet', '--file=-']
+  const args = [
+    '--no-psqlrc',
+    '--no-password',
+    '--quiet',
+    // The server chooses the language. What is left without warnings and notices are errors in all of
+    // them, and with this setting they have a code by which they can be recognised.
+    '--command=SET client_min_messages = error',
+    '--set=VERBOSITY=verbose',
+    '--file=-',
+  ]
   if (request.atomic) args.push('--set=ON_ERROR_STOP=1', '--single-transaction')
   const { sql, finished } = await openSql(source, tools, { signal, onProgress }, selection)
   finished.catch((error) => sql.destroy(error))
-  const guarded = sql.pipe(new SqlGuard(leaveOut))
+  const guarded = sql.pipe(new SqlGuard([...leaveOut, 'client_min_messages']))
   sql.on('error', (error) => guarded.destroy(error))
   const restore = startPg({
     tools,
@@ -110,7 +119,8 @@ async function restoreSql(
     env,
     input: guarded,
     signal,
-    onLine: request.onLine,
+    // The line of the source code of PostgreSQL where an error was found helps nobody here.
+    onLine: (line) => line.startsWith('LOCATION:  ') || request.onLine?.(line),
   })
   restore.stdout.resume()
   return finish(request, restore)
@@ -266,8 +276,10 @@ export class SqlGuard extends Transform {
     this.#start = null
     // In latin1 one byte is one character, so nothing changes when it is written back.
     const text = start.toString('latin1')
-    let top = `\\restrict ${this.#key}\n`
-    let at = 0
+    // Version 1 put a comment of several lines above some of its files.
+    const comment = /^\/\*[\s\S]*?\*\/\r?\n/.exec(text)?.[0] ?? ''
+    let top = `\\restrict ${this.#key}\n${comment}`
+    let at = comment.length
     while (at < text.length) {
       const line = text.slice(at, text.indexOf('\n', at) + 1)
       if (!TOP_LINE.test(line)) break
@@ -295,38 +307,60 @@ export class SqlGuard extends Transform {
   }
 }
 
-/** The first releases with \restrict, all from August 2025. */
-const RESTRICT_SINCE: Record<number, number> = { 13: 22, 14: 19, 15: 14, 16: 10, 17: 6 }
+/**
+ * The first releases of August 2026. Older ones run commands that are hidden
+ * behind \unrestrict (CVE-2026-18408). They also run the rows of a table as SQL
+ * when the table could not be made (CVE-2026-6464), and rows can hold anything.
+ */
+const SAFE_SINCE: Record<number, number> = { 14: 24, 15: 19, 16: 15, 17: 11, 18: 6 }
 
 /** Why this psql cannot be trusted with a SQL file, or null when it can. */
 export function psqlProblem({ version }: Pick<PgTools, 'version'>): string | null {
   const [major = 0, minor = 0] = version.split('.').map((part) => Number.parseInt(part, 10))
-  if (major >= 18 || minor >= (RESTRICT_SINCE[major] ?? Number.POSITIVE_INFINITY)) return null
-  return `The PostgreSQL tools here (${version}) are too old to restore a SQL file safely: they would also run commands that are hidden in the file on this server. Update them first.`
+  if (major >= 19 || minor >= (SAFE_SINCE[major] ?? Number.POSITIVE_INFINITY)) return null
+  return `The PostgreSQL tools here (${version}) are too old for SQL files: text in such a file could run commands on this server. Update them first.`
 }
 
-/** Creates an empty database next to the one that `env` points at. */
+/**
+ * Creates an empty database next to the one that `env` points at. This cannot be
+ * stopped halfway: the server would go on, and nobody would know of the database.
+ */
 export async function createDatabase(
   tools: PgTools,
   env: PgEnv,
   name: string,
   encoding: string | null,
-  signal?: AbortSignal,
 ): Promise<void> {
   const create = `CREATE DATABASE ${quoteIdent(name)} TEMPLATE template0`
-  if (!encoding || !/^[A-Z0-9_]+$/i.test(encoding)) {
-    await runSql(tools, env, `${create};`, { signal })
-    return
-  }
+  const known = encoding !== null && /^[A-Z0-9_]+$/i.test(encoding)
+  const sql = known ? `${create} ENCODING '${encoding}'` : create
   try {
-    await runSql(tools, env, `${create} ENCODING '${encoding}';`, { signal })
+    await runSql(tools, env, `${sql};`, { timeoutMs: CREATE_TIMEOUT_MS })
   } catch (error) {
     if (!/encoding .* does not match locale/.test((error as Error).message)) throw error
     // The server's own locale only fits its own encoding. "C" fits all of them.
-    await runSql(tools, env, `${create} ENCODING '${encoding}' LC_COLLATE 'C' LC_CTYPE 'C';`, { signal })
+    await runSql(tools, env, `${sql} LC_COLLATE 'C' LC_CTYPE 'C';`, { timeoutMs: CREATE_TIMEOUT_MS })
   }
 }
 
-export async function dropDatabase(tools: PgTools, env: PgEnv, name: string): Promise<void> {
-  await runSql(tools, env, `DROP DATABASE IF EXISTS ${quoteIdent(name)};`)
+/** Before PostgreSQL 15, the server first writes everything that it holds in memory to its disk. */
+const CREATE_TIMEOUT_MS = 10 * 60_000
+
+/** Removes a database that a restore has made. */
+export async function dropDatabase(
+  tools: PgTools,
+  env: PgEnv,
+  name: string,
+  serverMajor: number,
+): Promise<void> {
+  const drop = `DROP DATABASE IF EXISTS ${quoteIdent(name)}`
+  try {
+    await runSql(tools, env, `${drop};`)
+  } catch (error) {
+    if (serverMajor < 13) throw error
+    // The server can still be busy with the last statement of a restore that was stopped. This ends
+    // it. It is the second choice, because older versions refuse it to a normal user while they
+    // tidy up in the database by themselves.
+    await runSql(tools, env, `${drop} WITH (FORCE);`)
+  }
 }

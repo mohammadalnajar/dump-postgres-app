@@ -1,9 +1,10 @@
 import { open, rename, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { formatBytes, formatDuration, plural } from '../../shared/format.ts'
+import { formatBytes, formatContents, formatDuration, plural } from '../../shared/format.ts'
+import { hasOnlyRows } from '../../shared/options.ts'
 import type { DumpOptions } from '../../shared/schemas.ts'
 import type { RunStep, TableInfo } from '../../shared/types.ts'
-import { type BackupRow, contentsOf, partialPath } from '../data/backups.ts'
+import { type BackupRow, contentsOf, isPartial, partialPath, readContents } from '../data/backups.ts'
 import type { DatabaseRow } from '../data/databases.ts'
 import { retentionOf } from '../data/schedules.ts'
 import { AppError, errorMessage } from '../lib/errors.ts'
@@ -12,7 +13,7 @@ import { checkArchive } from '../pg/archive.ts'
 import { type PgEnv, pgEnv } from '../pg/connection.ts'
 import { dumpExtension, writeDump } from '../pg/dump.ts'
 import { contextOf } from '../pg/errors.ts'
-import { listTables, type Probe, probe } from '../pg/probe.ts'
+import { extensionsFor, listTables, type Probe, probe } from '../pg/probe.ts'
 import { testRestore } from '../pg/sandbox.ts'
 import type { ScanResult } from '../pg/sql-scanner.ts'
 import type { PgTools } from '../pg/tools.ts'
@@ -51,7 +52,7 @@ export async function backup(job: Job, services: Services): Promise<string> {
   )
   job.setBackup(row.id)
 
-  if (input.testRestore) await job.step('test', (say) => test(job, services, row, scan, say))
+  if (input.testRestore) await test(job, services, row, scan)
   if (input.offsite) {
     await job.step('offsite', async (say) => {
       try {
@@ -84,8 +85,7 @@ export async function backup(job: Job, services: Services): Promise<string> {
   }
 
   const tested = services.backups.require(row.id).verification === 'restorable'
-  const rows = scan.rows === null ? '' : ` with ${plural(scan.rows, 'row')}`
-  return `Backed up ${plural(scan.tables, 'table')}${rows} into ${formatBytes(row.size_bytes)}.${tested ? ' Restoring it worked.' : ''}`
+  return `Backed up ${formatContents(scan)} into ${formatBytes(row.size_bytes)}.${tested ? ' Restoring it worked.' : ''}`
 }
 
 export interface Source {
@@ -145,6 +145,10 @@ export async function dumpToFile(
       tools: source.tools,
       env: source.env,
       options,
+      extensions:
+        options.includeSchemas.length > 0 && options.contents !== 'data'
+          ? await extensionsFor(source.tools, source.env, options.includeSchemas, job.signal)
+          : [],
       tables: options.contents === 'schema' ? [] : source.tables,
       file: partial,
       recipient: encrypted ? recipient : null,
@@ -232,10 +236,30 @@ export async function register(
 }
 
 export const intactMessage = (scan: ScanResult): string =>
-  `Read the whole file back: ${plural(scan.tables, 'table')}${scan.rows === null ? '' : `, ${plural(scan.rows, 'row')}`}, nothing damaged.`
+  `Read the whole file back: ${formatContents(scan)}, nothing damaged.`
 
-/** Restores the backup into a temporary server and records how that went. */
+/** Restores a backup as a test, as one step of a run, and records what came of it. */
 export async function test(
+  job: Job,
+  services: Services,
+  row: BackupRow,
+  scan: ScanResult,
+  path?: string,
+): Promise<'restorable' | 'skipped'> {
+  // Nobody can change these, so they are not worth a warning every night.
+  const pointless = scan.navicat
+    ? 'Not restored as a test: that would not show whether version 1 changed the data.'
+    : hasOnlyRows(readContents(row))
+      ? 'Not restored as a test: this backup has only rows, and no tables to put them in.'
+      : null
+  if (pointless) {
+    job.skip('test', pointless)
+    return 'skipped'
+  }
+  return job.step('test', (say) => testNow(job, services, row, scan, say, path))
+}
+
+async function testNow(
   job: Job,
   services: Services,
   row: BackupRow,
@@ -244,13 +268,10 @@ export async function test(
   path?: string,
 ): Promise<'restorable' | 'skipped'> {
   const { backups, config, settings, toolbox } = services
-  const options = row.contents ? (JSON.parse(row.contents).options as DumpOptions | undefined) : undefined
   const result = await testRestore(toolbox, config.sandboxDir, {
     source: backups.source(row, settings.identities(), path),
     scan,
-    contents: options?.contents ?? (scan.tables === 0 && (scan.rows ?? 0) > 0 ? 'data' : 'all'),
-    // Nobody knows which schemas were chosen for a file that was made elsewhere.
-    partial: !options || options.includeSchemas.length + options.excludeSchemas.length > 0,
+    partial: isPartial(row),
     serverVersion: row.server_version,
     encoding: row.encoding,
     databaseBytes: row.database_id ? (services.databases.find(row.database_id)?.size_bytes ?? null) : null,
@@ -292,9 +313,10 @@ export async function test(
     verified_at: Date.now(),
   })
   services.bus.emit({ type: 'changed', topics: ['backups', 'databases'] })
-  if (!works) {
+  if (result.outcome === 'failed') {
+    const advice = result.needsMore && readContents(row)?.options
     throw new AppError(422, 'test-failed', `This backup cannot be restored completely. ${result.message}`, {
-      hint: 'The file was kept so that you can look at it, but older backups were kept too. The log below shows every error.',
+      hint: `${advice ? 'It needs something from another schema. Include that one too, or all of them. ' : ''}The file was kept so that you can look at it, but older backups were kept too. The log below shows every error.`,
     })
   }
   say(result.message)

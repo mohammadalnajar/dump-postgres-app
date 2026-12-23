@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { formatBytes, formatDuration, formatRelative, joinWords, plural } from '../../shared/format.ts'
+import {
+  formatBytes,
+  formatContents,
+  formatDuration,
+  formatRelative,
+  joinWords,
+  plural,
+} from '../../shared/format.ts'
 
 test('sizes have three digits and never say "1000 KB"', () => {
   const sizes: [number, string][] = [
@@ -50,5 +57,9 @@ test('lists and numbers in words', () => {
   assert.equal(joinWords(['a']), 'a')
   assert.equal(joinWords(['a', 'b', 'c']), 'a, b and c')
   assert.equal(plural(1, 'table'), '1 table')
+  assert.equal(formatContents({ tables: 1, rows: 1200 }), '1 table with 1,200 rows')
+  assert.equal(formatContents({ tables: 0, rows: 0 }), '0 tables with 0 rows')
+  assert.equal(formatContents({ tables: 3, rows: null }), '3 tables', 'nobody counted the rows')
+  assert.equal(formatContents({ tables: 0, rows: 5 }), '5 rows', 'a backup with only rows')
   assert.equal(plural(12_500, 'row'), '12,500 rows')
 })

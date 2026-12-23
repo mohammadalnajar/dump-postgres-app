@@ -12,7 +12,7 @@ import type { Services } from '../services.ts'
 import { type BackupInput, backup, backupSteps } from './backup.ts'
 import { copy, copySteps, requireOffsite } from './copy.ts'
 import { Cancelled, Interrupted, Job } from './job.ts'
-import { checkRestore, restore, restoreSteps } from './restore.ts'
+import { adviceAfterStop, checkRestore, restore, restoreSteps } from './restore.ts'
 import { type VerifyInput, verify, verifySteps } from './verify.ts'
 
 const PIPELINES = { backup, verify, restore, copy }
@@ -240,7 +240,7 @@ export class Runner {
     const error: Explained = {
       code: 'interrupted',
       message: 'The app was stopped while this was running.',
-      hint: row.kind === 'restore' ? 'Check the database, then start the restore again.' : undefined,
+      hint: row.kind === 'restore' ? adviceAfterStop(JSON.parse(row.input)) : undefined,
       retry: true,
     }
     job.fail(error)

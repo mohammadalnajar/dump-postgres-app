@@ -243,7 +243,7 @@ export class Backups {
       serverVersion: row.server_version,
       toolVersion: row.tool_version,
       encoding: row.encoding,
-      contents: row.contents ? JSON.parse(row.contents) : null,
+      contents: readContents(row),
     }
     await writeFile(manifestPath(this.file(row)), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 })
   }
@@ -286,6 +286,18 @@ export function contentsOf(
   } satisfies BackupContents)
 }
 
+export const readContents = (row: Pick<BackupRow, 'contents'>): BackupContents | null =>
+  row.contents ? (JSON.parse(row.contents) as BackupContents) : null
+
+/**
+ * Whether the backup may refer to things that are not in it, because it has
+ * only some of the schemas. Nobody knows that of a file that was made elsewhere.
+ */
+export function isPartial(row: BackupRow): boolean {
+  const options = readContents(row)?.options
+  return !options || options.includeSchemas.length + options.excludeSchemas.length > 0
+}
+
 export function toBackup(row: BackupRow): Backup {
   return {
     id: row.id,
@@ -305,7 +317,7 @@ export function toBackup(row: BackupRow): Backup {
     sha256: row.sha256,
     serverVersion: row.server_version,
     toolVersion: row.tool_version,
-    contents: row.contents ? (JSON.parse(row.contents) as BackupContents) : null,
+    contents: readContents(row),
     pinned: row.pinned === 1,
     note: row.note,
     verification: row.verification,

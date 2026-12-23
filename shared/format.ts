@@ -27,6 +27,12 @@ export function formatDuration(ms: number): string {
 export const plural = (count: number, one: string, many = `${one}s`): string =>
   `${count.toLocaleString('en')} ${count === 1 ? one : many}`
 
+/** "4 tables with 504 rows", or only "504 rows" when the backup has no tables. */
+export function formatContents({ tables, rows }: { tables: number; rows: number | null }): string {
+  if (tables === 0 && rows) return plural(rows, 'row')
+  return `${plural(tables, 'table')}${rows === null ? '' : ` with ${plural(rows, 'row')}`}`
+}
+
 /** "in 5 min", "3 h ago", "yesterday": short enough for a table cell. */
 export function formatRelative(at: number, now: number): string {
   const diff = at - now

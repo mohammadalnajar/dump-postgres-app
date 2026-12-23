@@ -180,6 +180,13 @@ export const restoreInput = z.discriminatedUnion('mode', [
     /** Back up the current contents first. */
     safetyBackup: z.boolean(),
   }),
+  z.object({
+    /** For a backup with only rows, which go into tables that exist already. */
+    mode: z.literal('add'),
+    databaseId: z.string().max(40),
+    confirm: z.string().max(255),
+    safetyBackup: z.boolean(),
+  }),
 ])
 export type RestoreInput = z.infer<typeof restoreInput>
 

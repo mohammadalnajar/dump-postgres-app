@@ -1,5 +1,5 @@
 import type { RunStep } from '../../shared/types.ts'
-import { type BackupRow, contentsOf } from '../data/backups.ts'
+import { type BackupRow, contentsOf, readContents } from '../data/backups.ts'
 import { AppError } from '../lib/errors.ts'
 import { checkArchive } from '../pg/archive.ts'
 import type { ScanResult } from '../pg/sql-scanner.ts'
@@ -25,9 +25,7 @@ export async function verify(job: Job, services: Services): Promise<string> {
   return withLocalFile(job, services, row, async (path) => {
     const scan = await job.step('check', (say) => checkFile(job, services, row, path, say))
     if (!input.testRestore) return 'The file is complete and undamaged.'
-    const outcome = await job.step('test', (say) =>
-      test(job, services, services.backups.require(row.id), scan, say, path),
-    )
+    const outcome = await test(job, services, services.backups.require(row.id), scan, path)
     return outcome === 'restorable'
       ? 'The backup was restored completely into a temporary server.'
       : 'The file is complete and undamaged.'
@@ -56,9 +54,8 @@ export async function checkFile(
     const message = scan.navicat
       ? 'This file was written by version 1 in its Navicat style, which could change data without an error. Do not count on it.'
       : intactMessage(scan)
-    const options = row.contents ? JSON.parse(row.contents).options : undefined
     backups.update(row.id, {
-      contents: contentsOf(scan, options),
+      contents: contentsOf(scan, readContents(row)?.options),
       sha256: scan.sha256,
       verified_at: Date.now(),
       // Reading a file proves less than restoring it, so an earlier test result stays.

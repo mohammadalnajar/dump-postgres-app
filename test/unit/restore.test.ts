@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import { suddenlySmaller } from '../../server/jobs/backup.ts'
 import { dumpArgs, dumpExtension } from '../../server/pg/dump.ts'
 import { psqlProblem, SqlGuard, trimToc } from '../../server/pg/restore.ts'
-import { readErrors } from '../../server/pg/restore-errors.ts'
+import { errorIn, missingContents, readErrors } from '../../server/pg/restore-errors.ts'
+import type { ScanResult } from '../../server/pg/sql-scanner.ts'
 import { Toolbox } from '../../server/pg/tools.ts'
 import { DEFAULT_DUMP_OPTIONS } from '../../shared/options.ts'
 
@@ -33,6 +34,23 @@ test('psql gets a SQL file with all of its own commands switched off', async () 
   }
 })
 
+test('the comment that version 1 put above some of its files is passed over', async () => {
+  const comment = `/*
+ Navicat Premium Data Transfer
+
+ Source Server Type    : PostgreSQL
+*/
+`
+  const guard = new SqlGuard()
+  guard.end(`${comment}\n\n\\restrict k3y\n\n-- Name: a; Type: TABLE\nSELECT 1;\n\n\\unrestrict k3y\n`)
+  const lines = (await text(guard)).split('\n')
+  assert.match(lines.shift()!, /^\\restrict [0-9a-f]{48}$/)
+  assert.equal(
+    lines.join('\n').replace(/\\unrestrict [0-9a-f]{48}\n$/, ''),
+    `${comment}\n\n\n-- Name: a; Type: TABLE\nSELECT 1;\n\n\n`,
+  )
+})
+
 test('only a setting at the top of the file is left out for an older server', async () => {
   const top = '--\n-- PostgreSQL database dump\n--\n\n\\restrict k3y\n\nSET lock_timeout = 0;\n'
   const setting = 'SET transaction_timeout = 0;\n'
@@ -52,10 +70,11 @@ test('only a setting at the top of the file is left out for an older server', as
 })
 
 test('an old psql is not trusted with a SQL file', () => {
-  for (const version of ['14.19', '15.14', '16.16', '17.6', '18.0', '19beta1']) {
+  for (const version of ['14.24', '15.19', '16.15', '17.12', '18.6', '19beta1', '20.0']) {
     assert.equal(psqlProblem({ version }), null, version)
   }
-  for (const version of ['12.22', '14.18', '16.9', '17.5']) {
+  // 13 never got the corrections of August 2026.
+  for (const version of ['12.22', '13.23', '14.23', '15.18', '16.14', '17.10', '18.4']) {
     assert.match(psqlProblem({ version })!, /too old/, version)
   }
 })
@@ -79,29 +98,81 @@ test('a restore leaves extensions and existing schemas alone', () => {
   assert.deepEqual(objects({ extensions: false, schemas: [] }), [6, 7, 2, 215])
 })
 
-test('errors about things outside the backup are not problems of the backup', () => {
-  const found = readErrors(
+test('an error is recognised in every language', () => {
+  const lines: [line: string, error: string | null][] = [
+    ['psql:<stdin>:12: ERROR:  42P01: relation "x" does not exist', 'relation "x" does not exist'],
+    ['psql:<stdin>:12: FEHLER:  42P01: Relation »x« existiert nicht', 'Relation »x« existiert nicht'],
+    ["psql:<stdin>:12: ERREUR:  42P01: la relation « x » n'existe pas", "la relation « x » n'existe pas"],
+    ['psql:<stdin>:12: ОШИБКА:  42P01: отношение "x" не существует', 'отношение "x" не существует'],
+    ['psql:<stdin>:12: 错误:  42P01: 关系 "x" 不存在', '关系 "x" 不存在'],
+    ['psql:<stdin>:40: FATAL:  57P01: terminating connection', 'terminating connection'],
+    ['psql:<stdin>:40: error: connection to server was lost', 'connection to server was lost'],
     [
       'pg_restore: error: could not execute query: ERROR:  role "readers" does not exist',
-      'psql:<stdin>:12: ERROR:  role "readers" does not exist',
-      'psql:<stdin>:13: ERROR:  role "admins" does not exist',
-      'ERROR:  invalid value for parameter "default_tablespace": "fast"',
-      'ERROR:  schema "public" already exists',
-      'ERROR:  permission denied to create event trigger "watch"',
-      'ERROR:  relation "other.table" does not exist',
-      'ERROR:  duplicate key value violates unique constraint "users_pkey"',
-      'pg_restore: warning: errors ignored on restore: 3',
+      'role "readers" does not exist',
     ],
-    true,
-  )
-  assert.deepEqual(found.problems, ['duplicate key value violates unique constraint "users_pkey"'])
-  assert.equal(found.denied.length, 1)
-  assert.equal(found.notes.length, 3)
-  assert.match(found.notes.join('\n'), /3 statements about the users readers and admins/)
-  // With every schema in the backup, a missing table is a real problem.
-  assert.deepEqual(readErrors(['ERROR:  relation "x" does not exist'], false).problems, [
-    'relation "x" does not exist',
+    [
+      'pg_restore: error: COPY failed for table "a": ERROR:  invalid input syntax for type integer: "x"',
+      'invalid input syntax for type integer: "x"',
+    ],
+    [
+      'pg_restore: error: could not execute query: FEHLER:  Rolle »readers« existiert nicht',
+      'could not execute query: FEHLER:  Rolle »readers« existiert nicht',
+    ],
+    // These are about something else, whatever they are called.
+    ['psql:<stdin>:9: WARNING:  25P01: there is no transaction in progress', null],
+    ['psql:<stdin>:9: WARNUNG:  01000: Zeitzone wird ignoriert', null],
+    ['psql:<stdin>:9: HINWEIS:  00000: Tabelle »x« existiert nicht, wird übersprungen', null],
+    ['pg_restore: warning: errors ignored on restore: 3', null],
+    ['pg_restore: creating TABLE "public.error: 1"', null],
+    ['CONTEXT:  COPY notes, line 3: "psql:<stdin>:12: ERROR:  42P01: a quote"', null],
+    ['DETAIL:  Key (id)=(1) already exists.', null],
+  ]
+  for (const [line, error] of lines) assert.equal(errorIn(line), error, line)
+})
+
+test('errors about things outside the backup are not problems of the backup', () => {
+  const errors = [
+    'role "readers" does not exist',
+    'role "readers" does not exist',
+    'role "admins" does not exist',
+    'invalid value for parameter "default_tablespace": "fast"',
+    'schema "public" already exists',
+    'permission denied to create event trigger "watch"',
+    'relation "other.table" does not exist',
+    'operator class "other.fast_ops" does not exist for access method "btree"',
+    'duplicate key value violates unique constraint "users_pkey"',
+  ]
+  const partial = readErrors(errors, true)
+  assert.deepEqual(partial.problems, ['duplicate key value violates unique constraint "users_pkey"'])
+  assert.deepEqual(partial.denied, ['permission denied to create event trigger "watch"'])
+  assert.deepEqual(partial.warnings, [
+    'Skipped 2 statements about things that are not in this backup (relation "other.table" does not exist).',
+    'Skipped 1 statement that only an administrator may run (permission denied to create event trigger "watch").',
   ])
+  assert.equal(partial.notes.length, 2)
+  assert.match(partial.notes[0]!, /3 statements about the users readers and admins/)
+  assert.match(partial.notes[1]!, /tablespace fast/)
+  // With every schema in the backup, something that is missing is a real problem.
+  assert.deepEqual(readErrors(errors.slice(6), false).problems, errors.slice(6))
+})
+
+test('what did not arrive is named', () => {
+  const scan = { tables: 2, ownRows: 1500 } as ScanResult
+  assert.equal(missingContents(scan, { tables: 2, rows: 1500 }), null)
+  assert.equal(missingContents(scan, { tables: 2, rows: null }), null, 'nobody can see the rows')
+  assert.equal(
+    missingContents(scan, { tables: 1, rows: 0 }),
+    'The backup has 2 tables and 1,500 rows, but 1 table and 0 rows arrived.',
+  )
+  assert.equal(
+    missingContents(scan, { tables: 1, rows: null }),
+    'The backup has 2 tables and 1,500 rows, but 1 table arrived.',
+  )
+  assert.equal(
+    missingContents({ tables: 2, ownRows: null } as ScanResult, { tables: 1, rows: 7 }),
+    'The backup has 2 tables and their rows, but 1 table and 7 rows arrived.',
+  )
 })
 
 test('names stay names in the arguments of pg_dump', () => {
@@ -117,6 +188,13 @@ test('names stay names in the arguments of pg_dump', () => {
   assert.ok(args.includes('--schema="a*""b"'))
   assert.ok(args.includes('--exclude-table-data="log"."events.2026"'))
   assert.ok(args.every((arg) => /^--[a-z-]+(=|$)/.test(arg)))
+})
+
+test('extensions are asked for by name when only some schemas are backed up', () => {
+  const options = { ...DEFAULT_DUMP_OPTIONS, includeSchemas: ['sales'] }
+  assert.ok(dumpArgs(options, 14, ['uuid-ossp']).includes('--extension="uuid-ossp"'))
+  // pg_dump 13 has no such option.
+  assert.ok(!dumpArgs(options, 13, ['uuid-ossp']).some((arg) => arg.startsWith('--extension')))
 })
 
 test('compression that an older pg_dump does not know is replaced', () => {

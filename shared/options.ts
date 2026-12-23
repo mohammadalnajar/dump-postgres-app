@@ -1,4 +1,5 @@
 import type { DumpOptions } from './schemas.ts'
+import type { BackupContents } from './types.ts'
 
 /**
  * Choices and defaults that the forms use. They are kept apart from the
@@ -27,3 +28,10 @@ export const DEFAULT_DUMP_OPTIONS: DumpOptions = {
   ownership: true,
   portable: false,
 }
+
+/** A backup without any table. It can only be added to tables that exist already. */
+export const hasOnlyRows = (contents: BackupContents | null): boolean =>
+  contents !== null &&
+  (contents.options
+    ? contents.options.contents === 'data'
+    : contents.tables === 0 && (contents.rows ?? 0) > 0 && contents.extensions.length === 0)

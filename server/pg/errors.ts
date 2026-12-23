@@ -4,6 +4,7 @@ import { AppError, errorMessage } from '../lib/errors.ts'
 import { inContainer } from '../lib/system.ts'
 import type { PgTarget } from './connection.ts'
 import { PgProcessError } from './process.ts'
+import { errorIn } from './restore-errors.ts'
 
 export interface ErrorContext {
   host?: string
@@ -322,6 +323,8 @@ export function explain(error: unknown, context: ErrorContext): Explained {
 
 function firstErrorLine(text: string): string {
   const lines = text.split('\n').filter((line) => line.trim())
+  const found = lines.map(errorIn).find((error) => error !== null)
+  if (found) return found.slice(0, 300)
   const line = lines.find((candidate) => /\b(error|fatal|panic)\b:/i.test(candidate)) ?? lines.at(-1) ?? ''
   return line
     .replace(/^(pg_dump|pg_restore|psql|initdb|postgres)(:<stdin>:\d+)?: ?/, '')

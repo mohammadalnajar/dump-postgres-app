@@ -265,7 +265,7 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
   routes.post('/backups/:id/restore', async (c) => {
     const row = backups.require(param(c, 'id'))
     const input = await readBody(c, restoreInput)
-    if (input.mode === 'replace') requireConfirmed(c, services)
+    if (input.mode !== 'new') requireConfirmed(c, services)
     const target = databases.require(input.databaseId)
     if (row.encrypted && !settings.identities()) {
       throw new AppError(409, 'no-key', 'This backup is encrypted, and its key is not on this server.', {
@@ -279,7 +279,7 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
       basename(row.path),
       input.mode === 'new'
         ? `into the new database ${input.dbname}`
-        : `replaces ${target.dbname} on ${target.host}`,
+        : `${input.mode === 'add' ? 'adds rows to' : 'replaces'} ${target.dbname} on ${target.host}`,
     )
     return c.json(toRun(run), 202)
   })

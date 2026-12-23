@@ -14,15 +14,15 @@ import { statfs } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { formatBytes, joinWords, plural } from '../../shared/format.ts'
+import { formatBytes, formatContents, joinWords, plural } from '../../shared/format.ts'
 import { errorMessage } from '../lib/errors.ts'
 import { log } from '../lib/log.ts'
 import type { ArchiveSource } from './archive.ts'
 import { baseEnv, type PgEnv, quoteIdent } from './connection.ts'
-import { runSql } from './probe.ts'
+import { countRows, runSql } from './probe.ts'
 import { PgProcessError, runPg, startPg } from './process.ts'
 import { psqlProblem, restoreArchive } from './restore.ts'
-import { readErrors } from './restore-errors.ts'
+import { errorIn, missingContents, readErrors } from './restore-errors.ts'
 import type { ScanResult } from './sql-scanner.ts'
 import { majorOf, type PgTools, type Toolbox } from './tools.ts'
 
@@ -38,7 +38,13 @@ export type TestOutcome =
       serverVersion: string
       notes: string[]
     }
-  | { outcome: 'failed'; message: string; notes: string[] }
+  | {
+      outcome: 'failed'
+      message: string
+      /** A table or a row was lost because it needs something that is not in the backup. */
+      needsMore?: boolean
+      notes: string[]
+    }
   /** Nothing is known to be wrong, but the test could not be done here. */
   | { outcome: 'skipped'; message: string; notes: string[] }
 
@@ -46,8 +52,7 @@ export interface TestRequest {
   source: ArchiveSource
   /** What reading the file back found in it. */
   scan: ScanResult
-  contents: 'all' | 'schema' | 'data'
-  /** Only some schemas were chosen, so references to the others lead nowhere. */
+  /** It may refer to things that are not in it. */
   partial: boolean
   serverVersion: string | null
   encoding: string | null
@@ -83,8 +88,6 @@ export async function testRestore(toolbox: Toolbox, dir: string, request: TestRe
   const tools = toolbox.sandbox
   const problem = sandboxProblem(toolbox)
   if (!tools || problem) return skip(problem ?? 'Test restores are not available here.')
-  if (request.contents === 'data')
-    return skip('This backup has data only, so there are no tables to restore it into.')
   const source = majorOf(request.serverVersion)
   if (source && source > tools.major) {
     return skip(
@@ -267,10 +270,10 @@ class Sandbox {
 
   async test(request: TestRequest): Promise<TestOutcome> {
     const { scan, signal } = request
-    const missing = await this.#prepareExtensions(scan.extensions, signal)
-    if (missing.length > 0) {
+    const unusable = await this.#prepareExtensions(scan.extensions, signal)
+    if (unusable.length > 0) {
       return skip(
-        `This backup uses the ${missing.length === 1 ? 'extension' : 'extensions'} ${joinWords(missing)}, which cannot be used in the test server.`,
+        `This backup uses the ${unusable.length === 1 ? 'extension' : 'extensions'} ${joinWords(unusable)}, which cannot be used in the test server.`,
       )
     }
 
@@ -286,18 +289,16 @@ class Sandbox {
       signal,
       onProgress: request.onProgress,
       onLine: (line) => {
-        if (/error:/i.test(line)) errors.push(line)
+        const error = errorIn(line)
+        if (error !== null) errors.push(error)
         request.onLine?.(line)
       },
     })
-    const { problems, denied, notes } = readErrors(errors, request.partial)
-    if (denied.length > 0)
-      notes.push(`Skipped ${plural(denied.length, 'statement')} that only an administrator may run.`)
+    const { problems, denied, warnings, notes: others } = readErrors(errors, request.partial)
+    const notes = [...warnings, ...others]
     const shortage = problems.find((problem) => SHORTAGE.test(problem))
     if (shortage) return { ...skip(`This machine could not finish the test: ${shortage}`), notes }
-    const counted = JSON.parse(
-      await runSql(this.#tools, this.#admin, COUNT_SQL, { signal, timeoutMs: 6 * 3_600_000 }),
-    ) as { tables: number; rows: number }
+    const counted = await countRows(this.#tools, this.#admin, signal)
 
     if (problems.length > 0) {
       const message = `PostgreSQL ${this.#tools.major} reported ${plural(problems.length, 'error')}. The first one: ${problems[0]}`
@@ -306,19 +307,16 @@ class Sandbox {
         ? { ...skip(`The test could not be completed. ${message}`), notes }
         : { outcome: 'failed', message, notes }
     }
-    if (counted.tables !== scan.tables || (scan.ownRows !== null && counted.rows !== scan.ownRows)) {
-      const inFile = `${plural(scan.tables, 'table')} and ${scan.ownRows === null ? 'their rows' : plural(scan.ownRows, 'row')}`
-      return {
-        outcome: 'failed',
-        message: `The backup has ${inFile}, but ${plural(counted.tables, 'table')} and ${plural(counted.rows, 'row')} arrived.`,
-        notes,
-      }
+    const missing = missingContents(scan, counted)
+    if (missing) {
+      const message = [missing, ...warnings].join(' ')
+      return { outcome: 'failed', message, needsMore: warnings.length > 0, notes: others }
     }
     return {
       outcome: 'restorable',
-      message: `Restored ${plural(counted.tables, 'table')} with ${plural(counted.rows, 'row')} into a temporary PostgreSQL ${this.#tools.major} server.`,
+      message: `Restored ${formatContents(counted)} into a temporary PostgreSQL ${this.#tools.major} server.`,
       tables: counted.tables,
-      rows: counted.rows,
+      rows: counted.rows ?? 0,
       serverVersion: this.#tools.version,
       notes,
     }
@@ -367,29 +365,6 @@ class Sandbox {
     rmSync(this.#sockets, { recursive: true, force: true })
   }
 }
-
-/** Really reads every row, which also shows that the restored tables can be read. */
-const COUNT_SQL = `
-CREATE FUNCTION pg_temp.count_rows(OUT tables bigint, OUT total bigint) LANGUAGE plpgsql AS $$
-DECLARE
-  entry regclass;
-  found bigint;
-BEGIN
-  tables := 0;
-  total := 0;
-  FOR entry IN
-    SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE c.relkind IN ('r', 'p') AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
-      AND NOT EXISTS (
-        SELECT 1 FROM pg_depend x WHERE x.classid = 'pg_class'::regclass AND x.objid = c.oid AND x.deptype = 'e'
-      )
-  LOOP
-    EXECUTE format('SELECT count(*) FROM ONLY %s', entry) INTO found;
-    tables := tables + 1;
-    total := total + found;
-  END LOOP;
-END $$;
-SELECT json_build_object('tables', tables, 'rows', total) FROM pg_temp.count_rows();`
 
 /** Errors that are about this machine and not about the backup. */
 const SHORTAGE =

@@ -17,7 +17,7 @@ const LOCK_TIMEOUT_MS = 60_000
  * Every value is attached to its option with "=", and names are quoted, so
  * whatever a name looks like, it stays a name.
  */
-export function dumpArgs(options: DumpOptions, toolMajor: number): string[] {
+export function dumpArgs(options: DumpOptions, toolMajor: number, extensions: string[] = []): string[] {
   const args = [
     '--no-password',
     '--verbose',
@@ -32,6 +32,8 @@ export function dumpArgs(options: DumpOptions, toolMajor: number): string[] {
   if (options.contents === 'data') args.push('--data-only')
   if (options.includeSchemas.length > 0) args.push('--strict-names')
   for (const name of options.includeSchemas) args.push(`--schema=${quoteIdent(name)}`)
+  // With a choice of schemas, pg_dump leaves out all extensions, also those that the schemas need.
+  if (toolMajor >= 14) for (const name of extensions) args.push(`--extension=${quoteIdent(name)}`)
   for (const name of options.excludeSchemas) args.push(`--exclude-schema=${quoteIdent(name)}`)
   for (const name of options.excludeTableData) args.push(`--exclude-table-data=${quoteTable(name)}`)
   if (!options.ownership) args.push('--no-owner', '--no-privileges')
@@ -59,6 +61,8 @@ export interface DumpRequest {
   tools: PgTools
   env: PgEnv
   options: DumpOptions
+  /** Extensions to include when only some schemas were chosen. */
+  extensions: string[]
   /** Used to estimate progress. */
   tables: TableInfo[]
   file: string
@@ -76,7 +80,7 @@ export async function writeDump(request: DumpRequest): Promise<{ sizeBytes: numb
   const dump = startPg({
     tools,
     program: 'pg_dump',
-    args: dumpArgs(options, tools.major),
+    args: dumpArgs(options, tools.major, request.extensions),
     env,
     signal,
     onLine: (line) => {
