@@ -1,15 +1,20 @@
-# Production override - use this when deploying with external networks
-# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# For a server where a reverse proxy in Docker passes the requests on. Use it together with the other file:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# The proxy finds the app at http://dump_postgres_app:8080 on the network "proxy".
+# The app finds databases in other containers by their names on the network "db_net".
+# "make setup-networks" creates both when they are missing.
 
 services:
-    app:
-        # Remove port mapping when using reverse proxy
-        ports: []
-        networks:
-            - proxy
-            - db_net
-        environment:
-            # Additional production-specific environment variables
-            NODE_ENV: production
-            # Disable direct port access logs in production
-            NO_PORT_LOGS: 'true'
+  app:
+    ports: !reset []
+    environment:
+      # Believe one reverse proxy about the address of a visitor.
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+    networks: [proxy, db_net]
+
+networks:
+  proxy:
+    external: true
+  db_net:
+    external: true

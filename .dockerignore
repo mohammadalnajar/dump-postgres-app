@@ -1,10 +1,10 @@
-# Only what the image needs is sent to Docker. Everything else, secrets included, stays out.
+# Everything stays out, except what is listed. Version 1 copied .env with all of its secrets into the image.
 *
 !package.json
 !package-lock.json
 !.npmrc
 !tsconfig.json
 !vite.config.ts
-!server/
-!shared/
-!web/
+!shared
+!server
+!web
