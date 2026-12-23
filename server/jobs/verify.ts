@@ -25,8 +25,10 @@ export async function verify(job: Job, services: Services): Promise<string> {
   return withLocalFile(job, services, row, async (path) => {
     const scan = await job.step('check', (say) => checkFile(job, services, row, path, say))
     if (!input.testRestore) return 'The file is complete and undamaged.'
-    await job.step('test', (say) => test(job, services, services.backups.require(row.id), scan, say, path))
-    return services.backups.require(row.id).verification === 'restorable'
+    const outcome = await job.step('test', (say) =>
+      test(job, services, services.backups.require(row.id), scan, say, path),
+    )
+    return outcome === 'restorable'
       ? 'The backup was restored completely into a temporary server.'
       : 'The file is complete and undamaged.'
   })

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { connectionAdvice, parseConnectionString } from '../../../shared/connection.ts'
 import { formatBytes, plural } from '../../../shared/format.ts'
@@ -229,7 +229,11 @@ function useConnectionTest(id?: string) {
       setBusy(false)
     }
   }
-  return { busy, found, problem, test }
+  const clear = () => {
+    setFound(null)
+    setProblem(null)
+  }
+  return { busy, found, problem, test, clear }
 }
 
 /** A wrong connection is found now, and not tonight when the first backup should run. */
@@ -238,20 +242,24 @@ class ConnectionFailed extends Error {}
 function NewDatabase() {
   const navigate = useNavigate()
   const connection = useConnectionTest()
-  const create = (value: Values) => api<Database>('POST', '/databases', value)
-  const opened = (database: Database) => {
-    void queryClient.invalidateQueries({ queryKey: ['overview'] })
-    navigate(`/databases/${database.id}/schedules/new`)
-  }
+  /** Set for one attempt, by the button that saves without a connection. */
+  const unchecked = useRef(false)
   const form = useForm(
     NEW,
     async (value) => {
+      const skip = unchecked.current
+      unchecked.current = false
+      // What an earlier attempt found would hide what is wrong now.
+      connection.clear()
       // Without these there is nothing to connect to, so let the server name what is missing.
       const complete = value.name && value.host && value.dbname && value.username
-      if (complete && !(await connection.test(value))) throw new ConnectionFailed()
-      return create(value)
+      if (!skip && complete && !(await connection.test(value))) throw new ConnectionFailed()
+      return api<Database>('POST', '/databases', value)
     },
-    opened,
+    (database) => {
+      void queryClient.invalidateQueries({ queryKey: ['overview'] })
+      navigate(`/databases/${database.id}/schedules/new`)
+    },
   )
   const failed = connection.problem && Object.keys(connection.problem.fields).length === 0
   return (
@@ -275,9 +283,9 @@ function NewDatabase() {
             <p className="flex flex-wrap items-center gap-x-3 gap-y-2 text-muted">
               Is the server only switched off for now?
               <Button
-                onClick={async () => {
-                  form.dirty.current = false
-                  opened(await create(form.value))
+                onClick={() => {
+                  unchecked.current = true
+                  void form.submit()
                 }}
               >
                 Save without a connection

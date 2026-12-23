@@ -212,14 +212,23 @@ export function readPassword(entry: LegacyJob, key: string | undefined): string 
   }
 }
 
-/** node-cron also accepted a first field for seconds. */
+/**
+ * node-cron also accepted a first field for seconds. And with both a day of the
+ * month and a weekday it only ran when both matched. Cron runs when either of
+ * them does, unless there is a plus sign in front of the weekday.
+ */
 export function fiveFields(pattern: string): string {
   const fields = pattern.trim().split(/\s+/)
-  return (fields.length === 6 ? fields.slice(1) : fields).join(' ')
+  if (fields.length === 6) fields.shift()
+  if (fields.length === 5 && fields[2] !== '*' && fields[4] !== '*') fields[4] = `+${fields[4]}`
+  return fields.join(' ')
 }
 
 export function optionsFor(entry: LegacyJob, notes: string[]): DumpOptions {
   const { config } = entry
+  // Version 1 gave these names to pg_dump as patterns, which are read without capitals.
+  const onlySchema = config.onlySchema?.toLowerCase()
+  const excludeSchema = config.excludeSchema?.toLowerCase()
   const portable = config.outputStyle === 'navicat'
   const plain = portable || config.format === 'plain' || config.format === ''
   const options: DumpOptions = {
@@ -232,12 +241,12 @@ export function optionsFor(entry: LegacyJob, notes: string[]): DumpOptions {
   }
   const changes: string[] = []
   // Names go in exactly now, so a pattern cannot be taken over. Backing up more is the safe choice.
-  if (config.onlySchema) {
-    if (isExact(config.onlySchema)) options.includeSchemas = [config.onlySchema]
+  if (onlySchema) {
+    if (isExact(onlySchema)) options.includeSchemas = [onlySchema]
     else changes.push(`it now backs up all schemas instead of “${config.onlySchema}”`)
   }
-  if (config.excludeSchema) {
-    if (isExact(config.excludeSchema)) options.excludeSchemas = [config.excludeSchema]
+  if (excludeSchema) {
+    if (isExact(excludeSchema)) options.excludeSchemas = [excludeSchema]
     else changes.push(`it no longer leaves out “${config.excludeSchema}”`)
   }
   if (config.format === 'tar' || config.format === 'directory')

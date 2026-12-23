@@ -25,7 +25,9 @@ export async function cleanUp(
   now = Date.now(),
 ): Promise<CleanUpResult> {
   const { backups, config, settings } = services
-  const mirror = settings.get('offsite').mirrorDeletes
+  const offsite = settings.get('offsite')
+  // While the storage is switched off its copies stay. They go once it is on again.
+  const mirror = offsite.enabled && offsite.mirrorDeletes
   // A copy that only exists off-site is left alone, unless those have to go as well. That also
   // catches up on copies that could not be deleted earlier because the storage did not answer.
   const all = backups.forSchedule(scheduleId).filter((row) => row.local === 1 || (mirror && row.offsite_key))

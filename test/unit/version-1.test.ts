@@ -8,6 +8,7 @@ import {
   readPassword,
   retentionFor,
 } from '../../server/legacy/import.ts'
+import { cronProblem, describeCron, nextRuns } from '../../shared/cron.ts'
 import { keepsEverything } from '../../shared/retention.ts'
 
 const job = (config: Partial<LegacyJob['config']>) =>
@@ -16,6 +17,17 @@ const job = (config: Partial<LegacyJob['config']>) =>
 test('schedules lose the field for seconds', () => {
   assert.equal(fiveFields('0 30 3 * * *'), '30 3 * * *')
   assert.equal(fiveFields('  30 3  * * 1-5 '), '30 3 * * 1-5')
+})
+
+test('a day of the month and a weekday still have to match both', () => {
+  const pattern = fiveFields('0 3 1-7 * 1')
+  assert.equal(cronProblem(pattern, 'UTC'), null)
+  const days = nextRuns(pattern, 'UTC', 3, new Date('2027-01-01T00:00:00Z'))
+  assert.deepEqual(
+    days.map((at) => new Date(at).toISOString().slice(0, 10)),
+    ['2027-01-04', '2027-02-01', '2027-03-01'],
+  )
+  assert.equal(describeCron(pattern), 'At 03:00, on day 1-7 (if it is also Monday)')
 })
 
 test('passwords open with the old key only', () => {
@@ -49,6 +61,11 @@ test('what works differently is said out loud', () => {
   const same: string[] = []
   assert.equal(optionsFor(job({ format: 'custom', onlySchema: 'sales' }), same).includeSchemas[0], 'sales')
   assert.deepEqual(same, [])
+})
+
+test('names of schemas are read as pg_dump read them, without capitals', () => {
+  const options = optionsFor(job({ format: 'custom', onlySchema: 'Sales', excludeSchema: 'LOGS' }), [])
+  assert.deepEqual([options.includeSchemas, options.excludeSchemas], [['sales'], ['logs']])
 })
 
 test('a clean-up that would have deleted everything now keeps everything', () => {

@@ -25,13 +25,21 @@ export class PgProcessError extends Error {
   readonly program: string
   readonly exitCode: number | null
   readonly stderr: string
+  /** What ended the program, when it did not end by itself. */
+  readonly signal: NodeJS.Signals | null
 
-  constructor(program: string, exitCode: number | null, stderr: string) {
-    super(stderr.trim() || `${program} stopped with exit code ${exitCode}`)
+  constructor(
+    program: string,
+    exitCode: number | null,
+    stderr: string,
+    signal: NodeJS.Signals | null = null,
+  ) {
+    super(stderr.trim() || `${program} stopped with ${signal ?? `exit code ${exitCode}`}`)
     this.name = 'PgProcessError'
     this.program = program
     this.exitCode = exitCode
     this.stderr = stderr
+    this.signal = signal
   }
 }
 
@@ -75,13 +83,13 @@ export function startPg(call: PgCall): PgProcess {
   const done = new Promise<{ stderr: string }>((resolve, reject) => {
     // Without this handler a missing program would take the whole app down.
     child.once('error', reject)
-    child.once('close', (code) => {
+    child.once('close', (code, endedBy) => {
       clearTimeout(killTimer)
       signal?.removeEventListener('abort', stop)
       if (unfinished) call.onLine?.(unfinished)
       if (signal?.aborted) reject(signal.reason)
       else if (code === 0) resolve({ stderr })
-      else reject(new PgProcessError(program, code, stderr))
+      else reject(new PgProcessError(program, code, stderr, endedBy))
     })
   })
   // The caller awaits `done` later; until then a failure must not count as unhandled.

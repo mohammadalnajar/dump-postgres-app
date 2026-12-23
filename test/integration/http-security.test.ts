@@ -319,6 +319,13 @@ test('important actions are written down', async () => {
   }
 })
 
+test('a cookie from before a move does not hide the new one', async () => {
+  const visitor = app.visitor()
+  await visitor.post('/api/login', USER)
+  for (const prefix of ['__Host-', '__Secure-']) visitor.cookies.set(`${prefix}postgres-backup`, 'gone')
+  assert.equal((await visitor.get('/api/session')).body.state, 'signed-in')
+})
+
 test('under a sub-path everything works, with and without the prefix', async () => {
   const sub = await startTestApp({
     toolbox: noTools,

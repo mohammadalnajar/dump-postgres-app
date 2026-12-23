@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import { formatBytes, formatDuration, plural } from '../../shared/format.ts'
 import type { DumpOptions } from '../../shared/schemas.ts'
 import type { RunStep, TableInfo } from '../../shared/types.ts'
-import { type BackupRow, contentsOf } from '../data/backups.ts'
+import { type BackupRow, contentsOf, partialPath } from '../data/backups.ts'
 import type { DatabaseRow } from '../data/databases.ts'
 import { retentionOf } from '../data/schedules.ts'
 import { AppError, errorMessage } from '../lib/errors.ts'
@@ -139,7 +139,7 @@ export async function dumpToFile(
   const encrypted = enabled && recipient !== null
   const startedAt = Date.now()
   const path = backups.newPath(source.database.name, dumpExtension(options, encrypted), startedAt)
-  const partial = `${backups.file({ path })}.partial`
+  const partial = partialPath(backups.file({ path }))
   try {
     const written = await writeDump({
       tools: source.tools,
@@ -175,7 +175,7 @@ export async function register(
   const { backups, settings } = services
   const { run } = job
   const file = backups.file(dump)
-  const partial = `${file}.partial`
+  const partial = partialPath(file)
   const row: BackupRow = {
     id: newId('bak'),
     database_id: source.database.id,
@@ -242,7 +242,7 @@ export async function test(
   scan: ScanResult,
   say: (detail: string) => void,
   path?: string,
-): Promise<void> {
+): Promise<'restorable' | 'skipped'> {
   const { backups, config, settings, toolbox } = services
   const options = row.contents ? (JSON.parse(row.contents).options as DumpOptions | undefined) : undefined
   const result = await testRestore(toolbox, config.sandboxDir, {
@@ -263,18 +263,21 @@ export async function test(
 
   if (result.outcome === 'skipped') {
     const message = `${intactMessage(scan)} It was not restored as a test: ${result.message}`
-    backups.update(row.id, {
-      verification: 'intact',
-      verification_detail: JSON.stringify({
-        message,
-        tables: scan.tables,
-        rows: scan.rows,
-        notes: result.notes,
-      }),
-      verified_at: Date.now(),
-    })
+    // A test that could not be done says nothing against one that went well before.
+    if (row.verification !== 'restorable') {
+      backups.update(row.id, {
+        verification: 'intact',
+        verification_detail: JSON.stringify({
+          message,
+          tables: scan.tables,
+          rows: scan.rows,
+          notes: result.notes,
+        }),
+        verified_at: Date.now(),
+      })
+    }
     job.warn(`The test restore could not be done. ${result.message}`)
-    return
+    return 'skipped'
   }
   const works = result.outcome === 'restorable'
   backups.update(row.id, {
@@ -295,6 +298,7 @@ export async function test(
     })
   }
   say(result.message)
+  return 'restorable'
 }
 
 /** Stops before the disk is full, which would also stop other programs on the server. */

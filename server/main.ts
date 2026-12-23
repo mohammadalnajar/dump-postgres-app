@@ -1,4 +1,5 @@
 import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { plural } from '../shared/format.ts'
 import { type Config, loadConfig } from './config.ts'
@@ -9,6 +10,7 @@ import { Scheduler } from './jobs/scheduler.ts'
 import { importVersion1 } from './legacy/import.ts'
 import { errorMessage } from './lib/errors.ts'
 import { newCode } from './lib/ids.ts'
+import { lockFolder } from './lib/lock.ts'
 import { log, setLogLevel } from './lib/log.ts'
 import { appVersion } from './lib/system.ts'
 import { cleanSandboxes, sandboxProblem } from './pg/sandbox.ts'
@@ -29,7 +31,24 @@ export interface RunningApp {
 export async function startApp(config: Config, toolbox?: Toolbox): Promise<RunningApp> {
   setLogLevel(config.logLevel)
   const services = await createServices(config, toolbox)
-  const { backups, databases } = services
+  const lock = lockFolder(join(config.dataDir, 'app.lock'))
+  if (!lock) {
+    services.db.close()
+    throw new Error(
+      `Another copy of this app is already running with the folder ${config.dataDir}. Stop that one first, or set DATA_DIR and BACKUP_DIR to other folders.`,
+    )
+  }
+  try {
+    return await run(services, lock.release)
+  } catch (error) {
+    services.db.close()
+    lock.release()
+    throw error
+  }
+}
+
+async function run(services: Services, unlock: () => void): Promise<RunningApp> {
+  const { backups, config, databases } = services
 
   cleanSandboxes(config.sandboxDir)
   removeUnfinishedFiles(config.backupDir)
@@ -82,6 +101,7 @@ export async function startApp(config: Config, toolbox?: Toolbox): Promise<Runni
       await runner.stop()
       await closed
       services.db.close()
+      unlock()
     },
   }
 }

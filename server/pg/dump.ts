@@ -95,8 +95,8 @@ export async function writeDump(request: DumpRequest): Promise<{ sizeBytes: numb
       callback(null, chunk)
     },
   })
-  // "wx" never overwrites, and "flush" puts the data on the disk before it counts as written.
-  const file = createWriteStream(request.file, { flags: 'wx', mode: 0o600, flush: true })
+  // "flush" puts the data on the disk before it counts as written.
+  const file = createWriteStream(request.file, { flags: 'r+', flush: true })
   try {
     const output: Readable = request.recipient
       ? await encryptStream(dump.stdout, request.recipient)

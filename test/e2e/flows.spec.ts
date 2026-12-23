@@ -298,6 +298,38 @@ test('deleting asks first, and works with the keyboard alone', async ({ page, fr
   await expect(page.getByText('No backups yet')).toBeVisible()
 })
 
+test('saving goes wrong in plain sight, and never twice', async ({ page, fresh, complaints }) => {
+  const { id } = await addDatabase(fresh, 'Things')
+  await page.goto(`${fresh.url}/databases/new`)
+  await page.getByLabel('Connection string').fill('postgres://me:secret@127.0.0.1:1/shop')
+  await page.getByLabel('Name').fill('Things')
+  await button(page, 'Connect and save').click()
+  await expect(page.getByText('Nothing accepts connections at 127.0.0.1:1.')).toBeVisible()
+  await button(page, 'Save without a connection').click()
+  await expect(page.getByLabel('Name')).toHaveAccessibleDescription(/already has this name/)
+  await expect(page.getByLabel('Name')).toBeFocused()
+  // An empty field is named, also after a connection that failed.
+  await button(page, 'Connect and save').click()
+  await expect(page.getByText('Nothing accepts connections at 127.0.0.1:1.')).toBeVisible()
+  await page.getByLabel('Host').fill('')
+  await button(page, 'Connect and save').click()
+  await expect(page.getByLabel('Host')).toHaveAccessibleDescription(/is required/)
+  await page.getByLabel('Host').fill('127.0.0.1')
+  await page.getByLabel('Name').fill('Things that sleep')
+  await button(page, 'Connect and save').click()
+  await button(page, 'Save without a connection').click()
+  await expect(heading(page)).toHaveText('When should it be backed up?')
+
+  // The schedule is saved, and only then the connection drops.
+  await page.goto(`${fresh.url}/databases/${id}/schedules/new`)
+  await page.route(/\/api\/schedules\/[^/]+\/run$/, (route) => route.fulfill({ status: 502, body: '' }))
+  await button(page, 'Switch on').click()
+  await expect(heading(page)).toHaveText('Things')
+  await expect(page.getByText(/The schedule is on\. The first backup could not be started/)).toBeVisible()
+  expect(await fresh.api('GET', `/schedules?database=${id}`)).toHaveLength(1)
+  expect(complaints.splice(0).every((text) => text.includes('status of 502'))).toBe(true)
+})
+
 test('unsaved changes are not lost by accident', async ({ page, fresh }) => {
   const { id } = await addDatabase(fresh)
   await page.goto(`${fresh.url}/databases/${id}/edit`)

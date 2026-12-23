@@ -14,6 +14,7 @@ import {
 } from '../../shared/schemas.ts'
 import { validTimezone } from '../config.ts'
 import { type BackupRow, toBackup } from '../data/backups.ts'
+import { noticeReturnedFile } from '../data/find-files.ts'
 import { toRun } from '../data/runs.ts'
 import { busyBackups, deleteBackup } from '../jobs/clean-up.ts'
 import { markImportRead } from '../legacy/import.ts'
@@ -112,8 +113,18 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
       )
     }
     if (deleteBackups) {
-      for (const backup of backups.forDatabase(row.id))
-        await deleteBackup(services, backup, { offsite: true })
+      const all = backups.forDatabase(row.id)
+      // Anything that stands in the way has to come up before the first file is gone.
+      all.forEach(notBusy)
+      if (!services.offsite() && all.some((backup) => backup.offsite_key)) {
+        throw new AppError(
+          409,
+          'offsite-off',
+          'Some of its backups have a copy in the off-site storage, which is switched off.',
+          { hint: 'Switch it on again first, or remove the database and keep its backups.' },
+        )
+      }
+      for (const backup of all) await deleteBackup(services, backup, { offsite: true })
     }
     databases.remove(row.id)
     note(c, 'database.deleted', row.name, deleteBackups ? 'with all its backups' : 'its backups were kept')
@@ -191,7 +202,9 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
     ),
   )
 
-  routes.get('/backups/:id', (c) => c.json(toBackup(backups.require(param(c, 'id')))))
+  routes.get('/backups/:id', (c) =>
+    c.json(toBackup(noticeReturnedFile(backups, backups.require(param(c, 'id'))))),
+  )
 
   routes.patch('/backups/:id', async (c) => {
     const row = backups.require(param(c, 'id'))

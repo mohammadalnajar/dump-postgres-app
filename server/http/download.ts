@@ -27,16 +27,20 @@ export async function sendBackup(
     'Cache-Control': 'private, no-store',
   })
 
+  // HEAD only asks for the headers. Nobody would read a file that is opened for it, or close it.
+  const headersOnly = c.req.method === 'HEAD'
   const path = backups.file(row)
   if (row.local === 1 && !existsSync(path)) {
     throw new AppError(410, 'file-gone', 'The file of this backup no longer exists.')
   }
   if (row.local === 0) {
     if (!row.offsite_key) throw new AppError(410, 'file-gone', 'The file of this backup no longer exists.')
+    if (headersOnly) return new Response(null, { headers })
     const { body, sizeBytes } = await requireOffsite(services).open(row.offsite_key, c.req.raw.signal)
     if (!decrypt && sizeBytes !== null) headers.set('Content-Length', String(sizeBytes))
     return answer(decrypt ? await decryptStream(body, settings.identities()) : body, 200, headers)
   }
+  if (decrypt && headersOnly) return new Response(null, { headers })
   if (decrypt) return answer(await decryptStream(createReadStream(path), settings.identities()), 200, headers)
 
   // Only a file that is sent as it is can be continued after an interruption.
@@ -53,7 +57,7 @@ export async function sendBackup(
   const { start, end } = range ?? { start: 0, end: row.size_bytes - 1 }
   headers.set('Content-Length', String(Math.max(0, end - start + 1)))
   if (range) headers.set('Content-Range', `bytes ${start}-${end}/${row.size_bytes}`)
-  if (row.size_bytes === 0) return new Response(null, { headers })
+  if (row.size_bytes === 0 || headersOnly) return new Response(null, { status: range ? 206 : 200, headers })
   return answer(createReadStream(path, { start, end }), range ? 206 : 200, headers)
 }
 

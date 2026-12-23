@@ -64,11 +64,14 @@ function clearCookies(c: Ctx, basePath: string): void {
 
 export function findSession(c: Ctx, services: Services): { session: Session; user: User } | undefined {
   const cookies = getCookie(c as Context)
-  const token = cookies[`__Host-${COOKIE}`] ?? cookies[`__Secure-${COOKIE}`] ?? cookies[COOKIE]
-  if (!token) return undefined
-  const session = services.sessions.find(token, c.req.header('x-idle') !== '1')
-  const user = session && services.accounts.byId(session.user_id)
-  return session && user ? { session, user } : undefined
+  // After a move to another path or to https, a browser can still send the cookie from before.
+  for (const prefix of ['__Host-', '__Secure-', '']) {
+    const token = cookies[prefix + COOKIE]
+    const session = token && services.sessions.find(token, c.req.header('x-idle') !== '1')
+    const user = session && services.accounts.byId(session.user_id)
+    if (session && user) return { session, user }
+  }
+  return undefined
 }
 
 /** Everything behind this needs a complete sign-in. */

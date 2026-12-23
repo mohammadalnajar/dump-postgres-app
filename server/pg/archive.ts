@@ -4,7 +4,7 @@ import { stat } from 'node:fs/promises'
 import { PassThrough, type Readable, Transform, type TransformCallback } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
-import { AppError } from '../lib/errors.ts'
+import { AppError, errorMessage } from '../lib/errors.ts'
 import { baseEnv } from './connection.ts'
 import { decryptStream } from './encryption.ts'
 import { feed, PgProcessError, startPg } from './process.ts'
@@ -85,6 +85,33 @@ export async function openSql(
 
 const DAMAGED_HINT = 'Do not count on this file. Make a new backup, and check the disk it is stored on.'
 
+/** Not every failure is the fault of the file. These say nothing about what is in it. */
+function throwIfUnreadable(error: unknown): void {
+  if (error instanceof PgProcessError) {
+    // pg_restore crashes on some damaged files (SIGSEGV). Only a stop from outside says nothing.
+    if (error.signal !== 'SIGKILL' && error.signal !== 'SIGTERM') return
+    throw new AppError(503, 'stopped', `${error.program} was stopped by the system while it read the file.`, {
+      hint: 'The server may have run out of memory. This says nothing about the backup. Try again.',
+      cause: error,
+    })
+  }
+  const { code, syscall } = error as NodeJS.ErrnoException
+  // A disk that cannot read its own data (EIO) means a damaged file. So does a program that
+  // stops listening halfway (a failed write).
+  if (!syscall || syscall === 'write' || code === 'EIO') return
+  if (syscall.startsWith('spawn')) throw error
+  const isGone = code === 'ENOENT'
+  throw new AppError(
+    isGone ? 410 : 503,
+    isGone ? 'file-gone' : 'unreadable',
+    isGone ? 'The file of this backup is not there.' : `The file could not be opened: ${errorMessage(error)}`,
+    {
+      hint: 'Check that the disk with the backups is connected, and that this app may read it.',
+      cause: error,
+    },
+  )
+}
+
 /**
  * Reads the whole backup back from disk: every byte is decrypted, unpacked and
  * converted to SQL. This finds files that are cut off or damaged. It does not
@@ -111,7 +138,8 @@ export async function checkArchive(
   } catch (error) {
     options.signal?.throwIfAborted()
     if (error instanceof AppError) throw error
-    const reason = error instanceof PgProcessError ? lastLine(error.stderr) : (error as Error).message
+    throwIfUnreadable(error)
+    const reason = error instanceof PgProcessError ? lastLine(error.message) : (error as Error).message
     throw new AppError(422, 'damaged', `The file is damaged: ${reason}`, { hint: DAMAGED_HINT, cause: error })
   }
   if (expectedSha256 && sha256 !== expectedSha256) {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
 import { rm, statfs, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { DumpOptions } from '../../shared/schemas.ts'
@@ -113,6 +113,10 @@ export class Backups {
     return this.#db.all('SELECT * FROM backups WHERE local = 1')
   }
 
+  withoutLocalFile(): BackupRow[] {
+    return this.#db.all('SELECT * FROM backups WHERE local = 0')
+  }
+
   knownPaths(): Set<string> {
     return new Set(this.#db.all<{ path: string }>('SELECT path FROM backups').map((row) => row.path))
   }
@@ -163,7 +167,12 @@ export class Backups {
     return path
   }
 
-  /** A new, unused place for a backup: shop/shop_20261223-030000Z.dump */
+  /**
+   * A new, unused place for a backup: shop/shop_20261223-030000Z.dump
+   *
+   * Its unfinished file is made at once, which claims the name. Two databases
+   * can share a folder ("Shop" and "Shop!") and start in the same second.
+   */
   newPath(databaseName: string, extension: string, at: number): string {
     const slug = slugify(databaseName)
     mkdirSync(join(this.dir, slug), { recursive: true, mode: 0o750 })
@@ -175,7 +184,13 @@ export class Backups {
       .replace('T', '-')
     for (let copy = 1; ; copy++) {
       const path = `${slug}/${slug}_${stamp}Z${copy === 1 ? '' : `-${copy}`}${extension}`
-      if (!this.isPathTaken(path) && !existsSync(this.file({ path }))) return path
+      if (this.isPathTaken(path) || existsSync(this.file({ path }))) continue
+      try {
+        closeSync(openSync(partialPath(this.file({ path })), 'wx', 0o600))
+        return path
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
     }
   }
 
@@ -204,12 +219,17 @@ export class Backups {
    * own database is ever lost, the folder can still be read by people, and the
    * app finds its backups again.
    */
-  async writeManifest(row: BackupRow, origin: { host: string; port: number; dbname: string }): Promise<void> {
+  async writeManifest(
+    row: BackupRow,
+    origin: { host: string; port: number; dbname: string } | undefined,
+  ): Promise<void> {
+    // One by one: the record of a database also holds its user and password.
+    const { host = '', port = 0, dbname = '' } = origin ?? {}
     const manifest = {
       about: 'Describes the backup file next to it. Restore with pg_restore (.dump) or psql (.sql).',
       id: row.id,
       createdAt: new Date(row.created_at).toISOString(),
-      database: { name: row.database_name, ...origin },
+      database: { name: row.database_name, host, port, dbname },
       schedule: row.schedule_name,
       format: row.format,
       compression: row.compression,
@@ -233,6 +253,9 @@ export class Backups {
     }
   }
 }
+
+/** Where a backup is written, until it has been read back. */
+export const partialPath = (path: string): string => `${path}.partial`
 
 export const manifestPath = (path: string): string => join(dirname(path), `${basename(path)}.json`)
 

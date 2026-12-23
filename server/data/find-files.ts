@@ -1,5 +1,6 @@
 import {
   closeSync,
+  type Dirent,
   existsSync,
   openSync,
   readdirSync,
@@ -16,6 +17,7 @@ import { type BackupRow, type Backups, manifestPath } from './backups.ts'
 import type { DatabaseRow } from './databases.ts'
 
 const DEEPEST = 3
+const OTHER_SIZE = 'The file has another size than when it was written.'
 
 /** What the backup folder says about its own files, for backups that are not in the list yet. */
 const manifest = z.object({
@@ -112,7 +114,7 @@ function describe(
     size === 0
       ? 'The file is empty. Version 1 left files like this behind when a backup failed.'
       : about && about.sizeBytes !== size
-        ? 'The file has another size than when it was written.'
+        ? OTHER_SIZE
         : kind.format === 'plain' && kind.compression === 'none' && !kind.encrypted && isNavicat(path)
           ? 'This file was written by version 1 in its Navicat style, which could change data without an error. Do not count on it.'
           : null
@@ -167,6 +169,7 @@ export function removeUnfinishedFiles(dir: string): void {
  * the folder is probably not mounted, so the list stays as it is.
  */
 export function noticeMissingFiles(backups: Backups): { missing: number; folderEmpty: boolean } {
+  for (const row of backups.withoutLocalFile()) noticeReturnedFile(backups, row)
   const local = backups.withLocalFile()
   const missing = local.filter((row) => !existsSync(backups.file(row)))
   if (missing.length > 0 && missing.length === local.length)
@@ -178,9 +181,33 @@ export function noticeMissingFiles(backups: Backups): { missing: number; folderE
   return { missing: missing.length, folderEmpty: false }
 }
 
+/** A file that was missing can be put back, or its disk is connected again. Returns the current record. */
+export function noticeReturnedFile(backups: Backups, row: BackupRow): BackupRow {
+  const size = row.local === 1 ? undefined : statSync(backups.file(row), { throwIfNoEntry: false })?.size
+  if (size === undefined) return row
+  const isOther = size !== row.size_bytes
+  backups.update(row.id, {
+    local: 1,
+    ...(isOther
+      ? { verification: 'failed', verification_detail: JSON.stringify({ message: OTHER_SIZE }) }
+      : {}),
+  })
+  log.info('the file of a backup is back', { path: row.path })
+  return backups.require(row.id)
+}
+
 function listFiles(dir: string, depth = 1): string[] {
   const files: string[] = []
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch (error) {
+    if (depth === 1) throw error
+    // A disk of its own has "lost+found", which only root may read.
+    log.info('skipped a folder that cannot be read', { path: dir, reason: (error as Error).message })
+    return files
+  }
+  for (const entry of entries) {
     const path = join(dir, entry.name)
     // Links are not followed: they could point out of the backup folder.
     if (entry.isFile()) files.push(path)

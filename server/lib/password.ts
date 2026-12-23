@@ -54,7 +54,11 @@ let decoy: Promise<string> | undefined
 
 /** Spends the same time as a real check, so a missing username cannot be told from a wrong password. */
 export async function wasteTime(password: string): Promise<false> {
-  decoy ??= hashPassword(randomBytes(16).toString('hex'))
+  decoy ??= hashPassword(randomBytes(16).toString('hex')).catch((error) => {
+    // It fails during a rush. Kept, that would answer unknown names in another way from then on.
+    decoy = undefined
+    throw error
+  })
   await verifyPassword(password, await decoy)
   return false
 }

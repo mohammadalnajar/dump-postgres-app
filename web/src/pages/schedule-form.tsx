@@ -13,7 +13,7 @@ import { DEFAULT_DUMP_OPTIONS } from '../../../shared/options.ts'
 import { describeRetention, RETENTION_PRESETS } from '../../../shared/retention.ts'
 import type { RetentionPolicy, ScheduleInput } from '../../../shared/schemas.ts'
 import type { Database, Run, Schedule } from '../../../shared/types.ts'
-import { api } from '../lib/api.ts'
+import { type ApiError, api, toApiError } from '../lib/api.ts'
 import { queries } from '../lib/queries.ts'
 import { localZone, settings } from '../lib/settings.ts'
 import { formatInZone, useNow } from '../lib/time.ts'
@@ -115,7 +115,7 @@ function ScheduleForm({
         heartbeatUrl: null,
         now: database.backupCount === 0,
       }
-  const form = useForm<Values, Run | null>(
+  const form = useForm<Values, { run?: Run; problem?: ApiError }>(
     initial,
     async ({ now, ...input }) => {
       const saved = await api<Schedule>(
@@ -123,10 +123,21 @@ function ScheduleForm({
         schedule ? `/schedules/${schedule.id}` : '/schedules',
         input,
       )
-      return now ? api<Run>('POST', `/schedules/${saved.id}/run`) : null
+      if (!now) return {}
+      // The schedule exists from here on. An error in the form would invite people to save it twice.
+      try {
+        return { run: await api<Run>('POST', `/schedules/${saved.id}/run`) }
+      } catch (error) {
+        return { problem: toApiError(error) }
+      }
     },
-    (run) => {
-      toast(schedule ? 'The schedule was saved.' : 'The schedule is on.')
+    ({ run, problem }) => {
+      const done = schedule ? 'The schedule was saved.' : 'The schedule is on.'
+      toast(
+        problem
+          ? { state: 'warn', text: `${done} The first backup could not be started: ${problem.message}` }
+          : done,
+      )
       navigate(run ? `/activity/${run.id}` : back)
     },
   )

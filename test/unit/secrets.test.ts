@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { Throttle } from '../../server/auth/throttle.ts'
 import { Db } from '../../server/db/index.ts'
 import { loadMasterKey, SecretBox } from '../../server/lib/crypto.ts'
-import { hashPassword, verifyPassword } from '../../server/lib/password.ts'
+import { hashPassword, verifyPassword, wasteTime } from '../../server/lib/password.ts'
 import { base32Decode, base32Encode, matchTotp, totpCode } from '../../server/lib/totp.ts'
 import { passwordProblem } from '../../shared/password.ts'
 
@@ -49,6 +49,13 @@ test('passwords are checked, also when an accent is typed in another way', async
   assert.notEqual(await hashPassword('café au lait 42'), stored)
   assert.equal(await verifyPassword('x', ''), false)
   assert.equal(await verifyPassword('x', '$2b$12$something'), false)
+})
+
+test('a rush at the door does not change the answer for unknown names afterwards', async () => {
+  const crowd = Array.from({ length: 20 }, () => hashPassword('somebody'))
+  await assert.rejects(wasteTime('guess'), /Too many people/)
+  await Promise.all(crowd)
+  assert.equal(await wasteTime('guess'), false)
 })
 
 test('weak passwords are refused with a reason', () => {

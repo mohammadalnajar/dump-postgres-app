@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { formatBytes } from '../../shared/format.ts'
@@ -38,11 +39,16 @@ export async function copyOffsite(
 ): Promise<string> {
   const storage = requireOffsite(services)
   const key = storage.key(row.path)
-  const file = services.backups.file(row)
+  const { backups, databases } = services
+  const file = backups.file(row)
+  // Files from version 1, or that somebody put in the folder, do not have a description yet.
+  if (!existsSync(manifestPath(file))) {
+    await backups.writeManifest(row, row.database_id ? databases.find(row.database_id) : undefined)
+  }
   await storage.putFile(key, file, { signal, onProgress })
   // The description goes along, so that the bucket alone is enough to find everything again.
   await storage.putFile(`${key}.json`, manifestPath(file), { signal })
-  services.backups.update(row.id, { offsite_key: key, offsite_at: Date.now() })
+  backups.update(row.id, { offsite_key: key, offsite_at: Date.now() })
   services.bus.emit({ type: 'changed', topics: ['backups'] })
   return `Copied ${formatBytes(row.size_bytes)} to the off-site storage.`
 }
