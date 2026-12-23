@@ -174,6 +174,37 @@ test('encrypted backups can be downloaded and read', async ({ page, fresh }) => 
   expect(file.bytes.subarray(0, 5).toString()).toBe('PGDMP')
 })
 
+test('something sensitive asks for the password again', async ({ page, fresh }) => {
+  await page.goto(`${fresh.url}/settings/encryption`)
+  await button(page, 'Switch on').click()
+  const key = page.getByRole('dialog', { name: 'Your recovery key' })
+  const file = await download(page, () => key.getByRole('button', { name: 'Download as a file' }).click())
+  await key.getByRole('button', { name: 'I have saved it' }).click()
+  await fetch('http://127.0.0.1:4179/later', { method: 'POST', body: fresh.url })
+
+  const ask = page.getByRole('dialog', { name: 'Enter your password' })
+  const password = ask.getByLabel('Password', { exact: true })
+  await button(page, 'Show the recovery key').click()
+  await expect(password).toBeFocused()
+  await looksRight(page, 'the question for the password')
+  await ask.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+
+  // The file as it was saved, with its explanation. After the password, the request goes on by itself.
+  await page.getByText('Use a recovery key from another server').click()
+  await page.getByLabel('Recovery key', { exact: true }).fill(file.bytes.toString())
+  await button(page, 'Add key').click()
+  await password.fill('not my password')
+  await ask.getByRole('button', { name: 'Continue' }).click()
+  await expect(password).toHaveAttribute('aria-invalid', 'true')
+  await looksRight(page, 'a wrong password')
+  await password.fill(USER.password)
+  await ask.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByText('The key was added.')).toBeVisible()
+  await expect(page.getByLabel('Recovery key', { exact: true })).toHaveValue('')
+})
+
 test('a message reaches a webhook, and the address stays secret', async ({ page, fresh }) => {
   const receiver = await startWebReceiver()
   await page.goto(`${fresh.url}/settings/notifications`)

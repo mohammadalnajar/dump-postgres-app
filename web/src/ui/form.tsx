@@ -119,14 +119,19 @@ export function Form<T>({
       >
         {children}
         {problem &&
-          (allShown ? (
+          (!allShown ? (
+            <Problem error={problem} />
+          ) : shown.current.size === 1 ? (
+            // The message is right above. It is only repeated for people who listen to the page.
+            <p role="alert" className="sr-only">
+              {errors[0]?.[1]}
+            </p>
+          ) : (
             <Notice state="bad" role="alert">
               {errors.length === 1
                 ? 'One field needs another look.'
                 : `${errors.length} fields need another look.`}
             </Notice>
-          ) : (
-            <Problem error={problem} />
           ))}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" look={look} busy={form.busy}>
@@ -303,6 +308,7 @@ export function SecretField({
             autoComplete={autoComplete}
             // biome-ignore lint/a11y/noAutofocus: only used where a page or dialog has one purpose
             autoFocus={autoFocus}
+            data-autofocus={autoFocus || undefined}
             autoCapitalize="none"
             spellCheck={false}
             placeholder={placeholder}
@@ -335,12 +341,15 @@ export function AreaField({
   className,
   mono,
   rows = 4,
+  autoFocus,
   placeholder,
 }: FrameProps & {
   value: string
   onChange: (value: string) => void
   mono?: boolean
   rows?: number
+  /** Only in a dialog, where this is the one thing to fill in. */
+  autoFocus?: boolean
   placeholder?: string
 }) {
   return (
@@ -349,6 +358,7 @@ export function AreaField({
         <textarea
           {...props}
           rows={rows}
+          data-autofocus={autoFocus || undefined}
           spellCheck={!mono}
           autoComplete="off"
           placeholder={placeholder}

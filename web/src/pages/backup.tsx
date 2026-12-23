@@ -294,6 +294,7 @@ function NoteDialog({
         <AreaField
           name="note"
           label="What should you remember about this backup?"
+          autoFocus
           value={form.value.note}
           onChange={(note) => form.set({ note })}
         />

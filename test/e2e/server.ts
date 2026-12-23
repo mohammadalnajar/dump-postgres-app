@@ -46,6 +46,12 @@ const control = createServer(async (request, response) => {
     )
     return response.end()
   }
+  // As if the sign-in was a while ago: the app asks for the password again.
+  if (request.url === '/later') {
+    const url = await text(request)
+    apps.find((app) => app.url === url)?.services.db.run('UPDATE sessions SET confirmed_at = 0')
+    return response.end()
+  }
   if (request.url !== '/fresh') return response.end('ready')
   const app = await start({ APP_BASE_PATH: '/tools/backup' })
   const target = await postgres.createDatabase(
