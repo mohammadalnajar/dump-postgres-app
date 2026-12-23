@@ -5,7 +5,8 @@ import { after, before, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { DEFAULT_DUMP_OPTIONS } from '../../shared/options.ts'
 import { KEEP_EVERYTHING } from '../../shared/retention.ts'
-import type { Backup, Run, Schedule } from '../../shared/types.ts'
+import type { DumpOptions } from '../../shared/schemas.ts'
+import type { Backup, Health, Run, Schedule } from '../../shared/types.ts'
 import { type Client, items, startTestApp, type TestApp } from '../helpers/app.ts'
 import { startPostgres, type TestPostgres } from '../helpers/postgres.ts'
 import { startMailReceiver, startWebReceiver } from '../helpers/receivers.ts'
@@ -137,6 +138,46 @@ test('it tries again twice before it sends one message, and tells when all is we
   await sleep(60)
   const calls = web.calls.splice(0)
   assert.deepEqual(calls.map((call) => call.body?.event ?? call.path).sort(), ['/alive', 'backup.recovered'])
+})
+
+test('the overview looks at every schedule, and at what is in the backups', async () => {
+  const id = await addDatabase('Several plans')
+  const health = async () => (await client.get(`/api/databases/${id}`)).body.health as Health
+  const run = async (plan: Schedule) => client.finished(await client.post(`/api/schedules/${plan.id}/run`))
+  const byHand = async (options: DumpOptions) =>
+    client.finished(
+      await client.post(`/api/databases/${id}/backup`, { options, testRestore: false, offsite: false }),
+    )
+  const structure = await addSchedule(id, {
+    name: 'Structure',
+    options: { ...DEFAULT_DUMP_OPTIONS, contents: 'schema' },
+  })
+  const nightly = await addSchedule(id)
+  assert.match((await health()).reason, /has not run yet/)
+
+  assert.equal((await run(structure)).status, 'succeeded')
+  assert.equal((await health()).state, 'attention')
+  assert.match((await health()).reason, /no rows/)
+  await run(nightly)
+  assert.equal((await health()).state, 'protected')
+
+  // From now on the nightly backup asks for something that is gone.
+  const options = { ...DEFAULT_DUMP_OPTIONS, includeSchemas: ['gone'] }
+  assert.equal((await client.put(`/api/schedules/${nightly.id}`, { ...nightly, options })).status, 200)
+  assert.equal((await run(nightly)).status, 'failed')
+  await run(structure)
+  assert.equal((await health()).state, 'failing', 'the newest backup is good, but it has no rows')
+  assert.match((await health()).reason, /The last backup of “Nightly” failed/)
+
+  const hourly = await addSchedule(id, { name: 'Hourly', cron: '0 * * * *' })
+  await run(hourly)
+  assert.equal((await health()).state, 'attention', 'the data is safe, but “Nightly” still fails')
+  assert.match((await health()).reason, /The last backup of “Nightly” failed/)
+  await byHand({ ...DEFAULT_DUMP_OPTIONS, contents: 'schema' })
+  assert.equal((await health()).state, 'attention')
+  await byHand(DEFAULT_DUMP_OPTIONS)
+  assert.equal((await health()).state, 'protected')
+  await messages()
 })
 
 test('an error that cannot pass by itself is reported at once', async () => {

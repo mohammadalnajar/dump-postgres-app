@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
 import { request } from 'node:http'
+import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { findNewFiles } from '../../server/data/find-files.ts'
 import { currentStep, totpCode } from '../../server/lib/totp.ts'
 import { Toolbox } from '../../server/pg/tools.ts'
 import { type Client, startTestApp, type TestApp, USER } from '../helpers/app.ts'
@@ -177,6 +180,15 @@ test('sensitive actions need the password again', async () => {
   const refused = await client.post('/api/settings/encryption/key')
   assert.equal(refused.status, 403)
   assert.equal(refused.body.error.code, 'confirm-password')
+  // A restore into a new database changes nothing that exists. The other two do.
+  writeFileSync(join(app.services.backups.dir, 'old.sql'), 'SELECT 1;')
+  const [old] = findNewFiles(app.services.backups, [])
+  const restore = async (input: object) =>
+    (await client.post(`/api/backups/${old?.id}/restore`, { databaseId: 'gone', ...input })).body.error.code
+  assert.equal(await restore({ mode: 'new', dbname: 'copy', ownership: true }), 'not-found')
+  const existing = { confirm: 'shop', safetyBackup: true, ownership: true }
+  assert.equal(await restore({ mode: 'replace', ...existing }), 'confirm-password')
+  assert.equal(await restore({ mode: 'add', ...existing }), 'confirm-password')
   assert.equal((await client.post('/api/confirm-password', { password: 'wrong' })).status, 403)
   assert.equal((await client.post('/api/confirm-password', { password: USER.password })).status, 200)
   assert.equal((await client.post('/api/settings/encryption/key')).status, 200)

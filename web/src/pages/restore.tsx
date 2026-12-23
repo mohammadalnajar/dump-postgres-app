@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router'
 import { dayKey, formatBytes } from '../../../shared/format.ts'
+import { hasOnlyRows } from '../../../shared/options.ts'
 import type { RestoreInput } from '../../../shared/schemas.ts'
 import type { Backup, Database, Run } from '../../../shared/types.ts'
 import { api } from '../lib/api.ts'
 import { queries } from '../lib/queries.ts'
 import { localZone } from '../lib/settings.ts'
-import { VERIFICATION } from '../lib/words.ts'
+import { backupLimits, VERIFICATION } from '../lib/words.ts'
 import { At } from '../ui/bits.tsx'
 import { ButtonLink } from '../ui/button.tsx'
 import { CheckField, ChoiceField, Form, SelectField, TextField, useForm } from '../ui/form.tsx'
@@ -60,7 +61,7 @@ export function RestorePage() {
 }
 
 interface Values {
-  mode: 'new' | 'replace'
+  mode: RestoreInput['mode']
   databaseId: string
   dbname: string
   confirm: string
@@ -80,11 +81,10 @@ function RestoreForm({ backup, databases }: { backup: Backup; databases: Databas
   const navigate = useNavigate()
   const own = databases.find((database) => database.id === backup.databaseId)
   const isSql = backup.format === 'plain'
-  const rowsOnly = backup.contents?.options?.contents === 'data'
-  const canReplace = !isSql && !rowsOnly
+  const onlyRows = hasOnlyRows(backup.contents)
   const form = useForm<Values, Run>(
     {
-      mode: 'new',
+      mode: onlyRows ? 'add' : 'new',
       databaseId: (own ?? databases[0]!).id,
       dbname: newName(backup, own),
       confirm: '',
@@ -96,33 +96,50 @@ function RestoreForm({ backup, databases }: { backup: Backup; databases: Databas
       const input: RestoreInput =
         mode === 'new'
           ? { mode, databaseId, dbname, ownership }
-          : { mode, databaseId, confirm, ownership, safetyBackup }
+          : mode === 'add'
+            ? { mode, databaseId, confirm, safetyBackup }
+            : { mode, databaseId, confirm, ownership, safetyBackup }
       return api('POST', `/backups/${backup.id}/restore`, input)
     },
     (run) => navigate(`/activity/${run.id}`),
   )
   const { value, set } = form
+  const { mode } = value
   const target = databases.find((database) => database.id === value.databaseId) ?? databases[0]!
-  const replacing = value.mode === 'replace'
   const older = major(target.serverVersion) < major(backup.serverVersion)
+  const hasOwners = !onlyRows && backup.contents?.options?.ownership !== false
   return (
     <div className="panel p-5 sm:p-6">
       <Form
         form={form}
-        action={replacing ? `Replace ${target.dbname}` : 'Restore'}
-        look={replacing ? 'danger' : 'primary'}
+        action={
+          { new: 'Restore', replace: `Replace ${target.dbname}`, add: `Add the rows to ${target.dbname}` }[
+            mode
+          ]
+        }
+        look={mode === 'replace' ? 'danger' : 'primary'}
         cancel={
           <ButtonLink look="quiet" to={`/backups/${backup.id}`}>
             Cancel
           </ButtonLink>
         }
       >
-        {canReplace ? (
+        {onlyRows ? (
+          <Notice state="none" title="This backup has only rows, no tables">
+            <p>
+              They go into tables that exist already. Nothing is overwritten: if one of these rows is there
+              already, nothing changes at all.
+            </p>
+          </Notice>
+        ) : (
+          <MissingParts backup={backup} replacing={mode === 'replace'} />
+        )}
+        {!onlyRows && !isSql && (
           <ChoiceField<Values['mode']>
             name="mode"
             label="Where should it go?"
-            value={value.mode}
-            onChange={(mode) => set({ mode })}
+            value={mode}
+            onChange={(next) => set({ mode: next })}
             choices={[
               {
                 value: 'new',
@@ -132,32 +149,32 @@ function RestoreForm({ backup, databases }: { backup: Backup; databases: Databas
               {
                 value: 'replace',
                 label: 'Replace an existing database',
-                hint: 'What is in it now is overwritten. If anything goes wrong halfway, nothing changes.',
+                hint: 'Its tables are overwritten. If anything goes wrong halfway, nothing changes.',
               },
             ]}
           />
-        ) : (
+        )}
+        {!onlyRows && isSql && (
           <Notice state="none" title="This goes into a new database">
-            <p>
-              {isSql
-                ? 'A SQL file does not say what has to be removed first, so it cannot replace a database.'
-                : 'This backup has only rows and no tables, so it cannot replace a database.'}
-            </p>
+            <p>A SQL file does not say what has to be removed first, so it cannot replace a database.</p>
           </Notice>
         )}
         <SelectField
           name="databaseId"
-          label={replacing ? 'Database to replace' : 'On the server of'}
+          label={
+            { new: 'On the server of', replace: 'Database to replace', add: 'Database to add them to' }[mode]
+          }
           value={value.databaseId}
           onChange={(databaseId) => set({ databaseId, ownership: databaseId === own?.id, confirm: '' })}
           options={databases.map((database) => ({
             value: database.id,
-            label: replacing
-              ? `${database.name}: ${database.dbname} on ${database.host}:${database.port}`
-              : `${database.name} (${database.host}:${database.port})`,
+            label:
+              mode === 'new'
+                ? `${database.name} (${database.host}:${database.port})`
+                : `${database.name}: ${database.dbname} on ${database.host}:${database.port}`,
           }))}
         />
-        {older && (
+        {older && !onlyRows && (
           <Notice state="warn" title={`This server has PostgreSQL ${major(target.serverVersion)}`}>
             <p>
               The backup was made from PostgreSQL {major(backup.serverVersion)}. Going back to an older
@@ -165,7 +182,7 @@ function RestoreForm({ backup, databases }: { backup: Backup; databases: Databas
             </p>
           </Notice>
         )}
-        {!replacing && (
+        {mode === 'new' && (
           <TextField
             name="dbname"
             label="Name of the new database"
@@ -175,19 +192,24 @@ function RestoreForm({ backup, databases }: { backup: Backup; databases: Databas
             hint="It is created for you. The user of the connection above needs the right to create databases."
           />
         )}
-        {isSql ? (
-          <p className="text-muted">
-            Users that the file names but that do not exist on this server are skipped and reported.
-          </p>
-        ) : (
-          <CheckField
-            label="Also restore owners and access rights"
-            checked={value.ownership}
-            onChange={(ownership) => set({ ownership })}
-            hint="Only works when this server has the same users. Without it, everything belongs to the user of the connection."
-          />
-        )}
-        {replacing && (
+        {hasOwners &&
+          (isSql ? (
+            <p className="text-muted">
+              Users that the file names but that do not exist on this server are skipped and reported.
+            </p>
+          ) : (
+            <CheckField
+              label="Also restore owners and access rights"
+              checked={value.ownership}
+              onChange={(ownership) => set({ ownership })}
+              hint={`${
+                mode === 'new'
+                  ? 'Users that do not exist on this server are skipped and reported.'
+                  : 'Only works when this server has the same users.'
+              } Without it, everything belongs to the user of the connection.`}
+            />
+          ))}
+        {mode !== 'new' && (
           <>
             <CheckField
               label="Back up the current contents first"
@@ -195,12 +217,18 @@ function RestoreForm({ backup, databases }: { backup: Backup; databases: Databas
               onChange={(safetyBackup) => set({ safetyBackup })}
               hint="Then there is a way back. If this backup fails, the restore does not start."
             />
-            <Notice state="warn" title={`Everything in ${target.dbname} is overwritten`}>
-              <p>
-                Stop the programs that use it first. They can keep the restore waiting, or write to it
-                meanwhile.
-              </p>
-            </Notice>
+            {mode === 'replace' && (
+              <Notice state="warn" title={`The tables in ${target.dbname} are overwritten`}>
+                <p>
+                  Every table that is in this backup goes back to how it was then, and later changes are lost.
+                  Other tables stay as they are.
+                </p>
+                <p className="mt-2">
+                  Stop the programs that use the database first. They can keep the restore waiting, or write
+                  to it meanwhile.
+                </p>
+              </Notice>
+            )}
             <TextField
               name="confirm"
               label={`Type ${target.dbname} to confirm`}
@@ -212,5 +240,20 @@ function RestoreForm({ backup, databases }: { backup: Backup; databases: Databas
         )}
       </Form>
     </div>
+  )
+}
+
+/** Says it before the restore when a backup does not have everything. */
+function MissingParts({ backup, replacing }: { backup: Backup; replacing: boolean }) {
+  const limits = backupLimits(backup, true)
+  if (!limits) return null
+  const { contents, excludeTableData = [] } = backup.contents?.options ?? {}
+  const losesRows = replacing && (contents === 'schema' || excludeTableData.length > 0)
+  return (
+    <Notice state={losesRows ? 'bad' : 'warn'} title="This backup does not have everything">
+      <p>
+        {limits}.{losesRows && ' The rows that are there now are lost.'}
+      </p>
+    </Notice>
   )
 }

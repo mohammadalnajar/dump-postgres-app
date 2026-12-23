@@ -58,31 +58,41 @@ export function DumpOptionsFields({
           },
         ]}
       />
-      <div className="grid gap-5 sm:grid-cols-2">
-        <SelectField
-          name="options.compression"
-          label="Compression"
-          value={value.compression}
-          onChange={(compression) => set({ compression })}
-          options={[
-            { value: 'gzip', label: 'gzip (works everywhere)' },
-            ...(kind === 'archive'
-              ? [{ value: 'zstd', label: 'zstd (faster, PostgreSQL 16 and later)' } as const]
-              : []),
-            { value: 'none', label: 'None' },
-          ]}
-        />
-        <SelectField
-          name="options.contents"
-          label="Contents"
-          value={value.contents}
-          onChange={(contents) => set({ contents })}
-          options={[
-            { value: 'all', label: 'Everything' },
-            { value: 'schema', label: 'Only the structure, no rows' },
-            { value: 'data', label: 'Only the rows, no structure' },
-          ]}
-        />
+      {/* Side by side only where both fit: a dialog is narrow on a wide screen too. */}
+      <div className="@container">
+        <div className="grid gap-5 @xl:grid-cols-2">
+          <SelectField
+            name="options.compression"
+            label="Compression"
+            value={value.compression}
+            onChange={(compression) => set({ compression })}
+            options={[
+              { value: 'gzip', label: 'gzip (works everywhere)' },
+              ...(kind === 'archive'
+                ? [{ value: 'zstd', label: 'zstd (faster, PostgreSQL 16 and later)' } as const]
+                : []),
+              { value: 'none', label: 'None' },
+            ]}
+          />
+          <SelectField
+            name="options.contents"
+            label="Contents"
+            value={value.contents}
+            onChange={(contents) => set({ contents })}
+            options={[
+              { value: 'all', label: 'Everything' },
+              { value: 'schema', label: 'Only the structure, no rows' },
+              { value: 'data', label: 'Only the rows, no tables' },
+            ]}
+            hint={
+              {
+                all: undefined,
+                schema: 'After a restore, all tables are empty.',
+                data: 'To restore them, you need a database that has the same tables already.',
+              }[value.contents]
+            }
+          />
+        </div>
       </div>
       <NameList
         label="Tables without their rows"

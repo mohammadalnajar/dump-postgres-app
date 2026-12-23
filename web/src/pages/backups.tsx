@@ -6,7 +6,7 @@ import { formatBytes } from '../../../shared/format.ts'
 import type { Backup } from '../../../shared/types.ts'
 import { address } from '../lib/api.ts'
 import { lists, queries } from '../lib/queries.ts'
-import { backupPlace, VERIFICATION } from '../lib/words.ts'
+import { backupLimits, backupPlace, VERIFICATION } from '../lib/words.ts'
 import { Ago, At } from '../ui/bits.tsx'
 import { Button, ButtonLink } from '../ui/button.tsx'
 import { Empty, Load, Page } from '../ui/page.tsx'
@@ -141,6 +141,7 @@ export function BackupTable({
 function BackupRow({ backup, hideDatabase }: { backup: Backup; hideDatabase: boolean }) {
   const check = VERIFICATION[backup.verification]
   const place = backupPlace(backup)
+  const limits = backupLimits(backup)
   const downloadable = backup.local || backup.offsiteAt !== null
   return (
     <tr className="relative grid grid-cols-[1fr_auto] items-center gap-x-3 px-4 py-3 hover:bg-sunken/60 md:table-row md:*:border-t md:*:border-line md:*:px-4 md:*:py-2.5">
@@ -159,6 +160,7 @@ function BackupRow({ backup, hideDatabase }: { backup: Backup; hideDatabase: boo
             </span>
           )}
         </span>
+        {limits && <span className="block">{limits}</span>}
         {backup.note && <span className="line-clamp-2 max-w-[40ch]">{backup.note}</span>}
       </td>
       {!hideDatabase && <td className="order-3 col-span-2 min-w-0">{backup.databaseName}</td>}

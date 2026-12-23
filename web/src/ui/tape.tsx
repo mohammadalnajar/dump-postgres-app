@@ -6,8 +6,7 @@ import { formatDay } from '../lib/time.ts'
 /** What one day says when somebody points at it. */
 function describeDay(day: Day): string {
   const parts = []
-  if (day.good > 0)
-    parts.push(`${plural(day.good, 'backup')}${day.state === 'warning' ? ', with a warning' : ''}`)
+  if (day.good > 0) parts.push(`${plural(day.good, 'backup')}${day.warned > 0 ? ', with a warning' : ''}`)
   if (day.failed > 0) parts.push(`${day.failed} failed`)
   return parts.join(', ') || 'No backup'
 }
@@ -24,9 +23,9 @@ export function describeTape(days: Day[]): string {
  * The last 30 days of one database, like a strip of tape: one mark per day.
  *
  * Every state has its own shape, so the strip works without colour. A full bar
- * is a good day, a bar with a dot is a day with a warning (an exclamation
- * mark), a hollow bar is a day on which every backup failed, and a flat line is
- * a day without one.
+ * is a good day, a bar with a dot (an exclamation mark) is a day with a warning
+ * or on which one of the schedules failed, a hollow bar is a day on which every
+ * backup failed, and a flat line is a day without one.
  */
 export function Tape({ days, interactive = false }: { days: Day[]; interactive?: boolean }) {
   const [active, setActive] = useState<number | null>(null)
@@ -92,7 +91,7 @@ const describe = (day: Day | undefined) => (day ? `${formatDay(day.date)}: ${des
 
 const KEY: [Day['state'], string][] = [
   ['good', 'Good backup'],
-  ['warning', 'With a warning'],
+  ['warning', 'With a problem'],
   ['failed', 'Failed'],
   ['none', 'No backup'],
 ]

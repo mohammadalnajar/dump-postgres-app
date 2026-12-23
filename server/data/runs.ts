@@ -59,6 +59,8 @@ export interface RunFilter {
   limit: number
 }
 
+export type PastRun = Pick<RunRow, 'database_id' | 'schedule_id' | 'status' | 'created_at'>
+
 // The log can be large, so lists leave it out.
 const COLUMNS = `id, kind, status, trigger, actor, database_id, database_name, schedule_id, schedule_name,
   backup_id, input, steps, progress, summary, error, '' AS log, created_at, started_at, finished_at`
@@ -139,10 +141,11 @@ export class Runs {
     )
   }
 
-  backupRunsSince(since: number): Pick<RunRow, 'database_id' | 'status' | 'created_at'>[] {
+  backupRunsSince(since: number): PastRun[] {
     return this.#db.all(
-      `SELECT database_id, status, created_at FROM runs
-       WHERE kind = 'backup' AND created_at >= ? AND status IN ('succeeded', 'warning', 'failed')`,
+      `SELECT database_id, schedule_id, status, created_at FROM runs
+       WHERE kind = 'backup' AND created_at >= ? AND status IN ('succeeded', 'warning', 'failed')
+       ORDER BY created_at`,
       since,
     )
   }

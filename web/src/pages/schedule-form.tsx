@@ -172,7 +172,12 @@ function ScheduleForm({
           <KeepFields value={value.retention} onChange={(retention) => set({ retention })} />
         </div>
         <div className="panel p-5 sm:p-6">
-          <ExtraSafety testRestore={value.testRestore} offsite={value.offsite} onChange={set} />
+          <ExtraSafety
+            testRestore={value.testRestore}
+            offsite={value.offsite}
+            onlyRows={value.options.contents === 'data'}
+            onChange={set}
+          />
         </div>
         <More label="What is in the backup">
           <DumpOptionsFields

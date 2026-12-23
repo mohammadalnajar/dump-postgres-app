@@ -104,6 +104,54 @@ test('from an empty server to a restored backup', async ({ page, empty }) => {
   await expect(heading(page)).toHaveText('Things is protected')
 })
 
+test('a backup of a part says so, before anything is lost', async ({ page, fresh }) => {
+  const { id } = await addDatabase(fresh)
+  const { dbname } = fresh.target
+  await page.goto(`${fresh.url}/databases/${id}`)
+
+  // Only the rows: there is nothing to test them in, and they go into tables that exist.
+  await button(page, 'Back up now').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('What is in the backup').click()
+  await dialog.getByLabel('Contents').selectOption({ label: 'Only the rows, no tables' })
+  await expect(dialog.getByLabel('Contents')).toHaveAccessibleDescription(/the same tables/)
+  await expect(dialog.getByLabel('Restore it as a test')).toBeDisabled()
+  await looksRight(page, 'a backup of only the rows')
+  await dialog.getByRole('button', { name: 'Start backup' }).click()
+  await expect(status(page)).toHaveText('Done')
+  await link(page, 'Show the backup').click()
+  await expect(page.getByText('1 row. Only the rows, no tables')).toBeVisible()
+  await expect(button(page, 'Check the file again')).toBeVisible()
+  await link(page, 'Restore').click()
+  await expect(page.getByText('This backup has only rows, no tables')).toBeVisible()
+  await button(page, `Add the rows to ${dbname}`).click()
+  await expect(page.getByLabel(`Type ${dbname} to confirm`)).toHaveAttribute('aria-invalid', 'true')
+  await looksRight(page, 'adding rows without a confirmation')
+  await page.getByLabel(`Type ${dbname} to confirm`).fill(dbname)
+  await button(page, `Add the rows to ${dbname}`).click()
+  await expect(status(page)).toHaveText('Done')
+  await expect(page.getByText(`Added 1 row to “${dbname}”.`).first()).toBeVisible()
+
+  // Only the structure: whoever replaces a database with it loses all rows.
+  const started = await fresh.api('POST', `/databases/${id}/backup`, {
+    options: { ...DEFAULT_DUMP_OPTIONS, contents: 'schema' },
+    testRestore: false,
+    offsite: false,
+  })
+  await page.goto(`${fresh.url}/activity/${started.id}`)
+  await expect(status(page)).toHaveText('Done')
+  await page.goto(`${fresh.url}/backups`)
+  const newest = page.getByRole('row').nth(1)
+  await expect(newest).toContainText('Only the structure, no rows')
+  await newest.getByRole('link').first().click()
+  await link(page, 'Restore').click()
+  await expect(page.getByText('This backup does not have everything')).toBeVisible()
+  await expect(page.getByText(/rows that are there now are lost/)).toBeHidden()
+  await page.getByText('Replace an existing database').click()
+  await expect(page.getByText(/rows that are there now are lost/)).toBeVisible()
+  await looksRight(page, 'replacing with a backup without rows')
+})
+
 test('two-factor sign-in', async ({ page, fresh }) => {
   await page.goto(`${fresh.url}/settings/account`)
   await button(page, 'Switch on').click()

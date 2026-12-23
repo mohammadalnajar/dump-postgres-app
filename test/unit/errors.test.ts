@@ -53,6 +53,7 @@ const MESSAGES: [text: string, code: string, retry: boolean][] = [
   ],
   ['pg_dump: error: query failed: ERROR:  canceling statement due to lock timeout', 'locked', true],
   ['pg_dump: error: no matching schemas were found', 'nothing-selected', false],
+  ['pg_dump: error: no matching schemas were found for pattern ""audit""', 'nothing-selected', false],
   ['ENOSPC: no space left on device, write', 'disk-full', true],
   ['pg_dump: error: could not write to output file: No space left on device', 'disk-full', true],
   [
@@ -137,6 +138,14 @@ test('an unknown error in another language is shown without the noise as well', 
     context,
   )
   assert.deepEqual([found.code, found.message], ['unknown', 'Typ »farbe« existiert nicht'])
+})
+
+test('a schema that is gone is called by its name', () => {
+  const message = (pattern: string) =>
+    explain(new Error(`pg_dump: error: no matching schemas were found${pattern}`), context).message
+  assert.equal(message(' for pattern ""audit""'), 'There is no schema “audit” in this database.')
+  assert.equal(message(' for pattern ""we""ird""'), 'There is no schema “we"ird” in this database.')
+  assert.equal(message(''), 'None of the chosen schemas exists in this database.')
 })
 
 test('our own errors keep their words', () => {

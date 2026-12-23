@@ -133,6 +133,8 @@ export interface Day {
   date: string
   state: DayState
   good: number
+  /** How many of the good ones had a warning. */
+  warned: number
   failed: number
 }
 

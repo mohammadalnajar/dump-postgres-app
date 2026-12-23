@@ -278,8 +278,11 @@ const RULES: Rule[] = [
   },
   {
     code: 'nothing-selected',
-    test: /no matching (schemas|tables|extensions) were found/,
-    message: (found) => `None of the chosen ${found[1]} exists in this database.`,
+    test: /no matching (schema|table|extension)s were found(?: for pattern "(.*)")?/,
+    message: ([, what, name]) =>
+      name
+        ? `There is no ${what} “${name.replace(/^"|"$/g, '').replaceAll('""', '"')}” in this database.`
+        : `None of the chosen ${what}s exists in this database.`,
     hint: () => 'Check the selection in the backup settings. A schema may have been renamed or removed.',
     retry: false,
   },

@@ -109,6 +109,32 @@ export class Backups {
     )
   }
 
+  newestOfSchedule(scheduleId: string): BackupRow | undefined {
+    return this.#db.get(
+      'SELECT * FROM backups WHERE schedule_id = ? ORDER BY created_at DESC LIMIT 1',
+      scheduleId,
+    )
+  }
+
+  madeAfter(databaseId: string, time: number): BackupRow[] {
+    return this.#db.all(
+      'SELECT * FROM backups WHERE database_id = ? AND created_at > ? ORDER BY created_at DESC',
+      databaseId,
+      time,
+    )
+  }
+
+  /** The size of the last backup with the same contents. One without rows says nothing about a full one. */
+  lastSize(databaseId: string, options: DumpOptions): number | undefined {
+    return this.#db.get<{ size_bytes: number }>(
+      `SELECT size_bytes FROM backups
+       WHERE database_id = ? AND json_extract(contents, '$.options') = json(?)
+       ORDER BY created_at DESC LIMIT 1`,
+      databaseId,
+      JSON.stringify(options),
+    )?.size_bytes
+  }
+
   withLocalFile(): BackupRow[] {
     return this.#db.all('SELECT * FROM backups WHERE local = 1')
   }

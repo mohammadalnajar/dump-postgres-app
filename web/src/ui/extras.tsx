@@ -7,15 +7,18 @@ import { CheckField } from './form.tsx'
 export function ExtraSafety({
   testRestore,
   offsite,
+  onlyRows,
   onChange,
 }: {
   testRestore: boolean
   offsite: boolean
+  /** Without tables there is nothing to restore the rows into. */
+  onlyRows: boolean
   onChange: (changes: { testRestore?: boolean; offsite?: boolean }) => void
 }) {
   const system = useQuery(queries.system)
   const saved = useQuery(queries.settings)
-  const canTest = system.data?.testRestore.available ?? true
+  const canTest = (system.data?.testRestore.available ?? true) && !onlyRows
   const canCopy = saved.data?.offsite.enabled ?? false
   return (
     <fieldset className="grid gap-4">
@@ -28,7 +31,9 @@ export function ExtraSafety({
         hint={
           canTest
             ? 'Restores every backup into a temporary database on this server and counts the rows. Only then do you know that it works. Needs free disk space and some time.'
-            : system.data?.testRestore.reason
+            : onlyRows
+              ? 'Not possible for a backup with only the rows, because it has no tables to put them in.'
+              : system.data?.testRestore.reason
         }
       />
       <CheckField

@@ -1,3 +1,4 @@
+import { DEFAULT_DUMP_OPTIONS, describeLimits, hasOnlyRows } from '../../../shared/options.ts'
 import type { Backup, HealthState, Run, StepKey } from '../../../shared/types.ts'
 import type { Toast } from './toast.ts'
 
@@ -87,6 +88,15 @@ export function backupPlace(backup: Backup): { label: string; state: State } {
     ? { label: 'Off-site only', state: 'none' }
     : { label: 'File is missing', state: 'bad' }
 }
+
+/** What is missing from it, in a few words, or null when everything is in it. */
+export const backupLimits = ({ contents }: Backup, all?: boolean): string | null =>
+  contents &&
+  describeLimits(
+    // A file from elsewhere only shows what is in it, not what somebody chose.
+    contents.options ?? { ...DEFAULT_DUMP_OPTIONS, contents: hasOnlyRows(contents) ? 'data' : 'all' },
+    all,
+  )
 
 export function backupFormat(backup: Backup): string {
   const format = { custom: 'PostgreSQL archive', plain: 'SQL file', tar: 'Tar archive' }[backup.format]

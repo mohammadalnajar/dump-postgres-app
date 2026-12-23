@@ -173,7 +173,7 @@ They are in [`web/src/ui`](web/src/ui). Look there before you make something new
 
 - **State** (`state.tsx`): always an icon and a word. Every state has its own shape: check, triangle, cross, spinner, circle.
 - **Notice** (`state.tsx`): a message on a soft background, with at most one button.
-- **Strip** (`tape.tsx`): a full bar is a good backup, a bar with a dot is one with a warning, a hollow bar failed, a flat line is a day without. It can be read without colour, with the arrow keys and by a screen reader.
+- **Strip** (`tape.tsx`): a full bar is a good backup, a bar with a dot is a day on which something needs a look (a warning, or one of several schedules failed), a hollow bar failed, a flat line is a day without. It can be read without colour, with the arrow keys and by a screen reader.
 - **Button** (`button.tsx`): one `primary` per screen at most, for what people came to do. While it is busy it keeps its width and the focus.
 - **Form** (`form.tsx`): labels are always visible. A mistake is shown under its field, and the first wrong field gets the focus. A form with changes warns before someone leaves it.
 - **Dialog** (`dialog.tsx`): the browser's own `<dialog>`. Only for a question that has to be answered now. If it has one main field, the cursor starts there.
@@ -200,3 +200,5 @@ They are in [`web/src/ui`](web/src/ui). Look there before you make something new
 - 2026-12-22: The app asks for the password at the moment it is needed, and keeps what someone filled in.
 - 2026-12-23: The cursor starts in the main field of a dialog. Before that it was on the close button.
 - 2026-12-23: A form with one field shows its mistake only once, under the field.
+- 2026-12-23: "Protected" looks at every schedule on its own, and at what is in the backups. One good schedule does not hide another that fails, and backups without the rows, or with only the rows, protect nothing.
+- 2026-12-23: A backup that leaves something out says so where people choose one: in the list, on its page and before a restore. That it would empty a table is shown in red, because then rows are lost.

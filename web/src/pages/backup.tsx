@@ -11,13 +11,14 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { formatBytes, plural } from '../../../shared/format.ts'
+import { formatBytes, formatContents, plural } from '../../../shared/format.ts'
+import { hasOnlyRows } from '../../../shared/options.ts'
 import type { Backup, Run } from '../../../shared/types.ts'
 import { type ApiError, address, api, toApiError } from '../lib/api.ts'
 import { queries, queryClient } from '../lib/queries.ts'
 import { formatTime } from '../lib/time.ts'
 import { toast } from '../lib/toast.ts'
-import { backupFormat, backupPlace, VERIFICATION } from '../lib/words.ts'
+import { backupFormat, backupLimits, backupPlace, VERIFICATION } from '../lib/words.ts'
 import { Ago, At, Code, CopyButton, Facts } from '../ui/bits.tsx'
 import { Button, ButtonLink } from '../ui/button.tsx'
 import { Confirm, Dialog } from '../ui/dialog.tsx'
@@ -46,6 +47,8 @@ function Content({ backup }: { backup: Backup }) {
   const place = backupPlace(backup)
   const exists = backup.local || backup.offsiteAt !== null
   const canCopy = (settings.data?.offsite.enabled ?? false) && backup.local && backup.offsiteAt === null
+  // Without tables there is nothing to restore the rows into.
+  const canTest = (system.data?.testRestore.available ?? true) && !hasOnlyRows(backup.contents)
 
   const start = async (path: string, body?: unknown) => {
     setProblem(null)
@@ -60,7 +63,7 @@ function Content({ backup }: { backup: Backup }) {
     const saved = await api<Backup>('PATCH', `/backups/${backup.id}`, changes)
     queryClient.setQueryData(queries.backup(backup.id).queryKey, saved)
   }
-  const contents = backup.contents
+  const { contents } = backup
   return (
     <Page
       title={`Backup of ${backup.databaseName}`}
@@ -96,11 +99,8 @@ function Content({ backup }: { backup: Backup }) {
       )}
       <div className="mt-4 flex flex-wrap gap-2">
         {exists && (
-          <Button
-            icon={FlaskConical}
-            onClick={() => start('/verify', { testRestore: system.data?.testRestore.available ?? false })}
-          >
-            {system.data?.testRestore.available === false ? 'Check the file again' : 'Restore as a test'}
+          <Button icon={FlaskConical} onClick={() => start('/verify', { testRestore: canTest })}>
+            {canTest ? 'Restore as a test' : 'Check the file again'}
           </Button>
         )}
         {canCopy && (
@@ -158,7 +158,13 @@ function Content({ backup }: { backup: Backup }) {
               ['Size', formatBytes(backup.sizeBytes)],
               contents !== null && [
                 'Contents',
-                `${plural(contents.tables, 'table')}${contents.rows === null ? '' : ` with ${plural(contents.rows, 'row')}`}${contents.extensions.length > 0 ? `. Needs ${contents.extensions.join(', ')}` : ''}`,
+                [
+                  formatContents(contents),
+                  backupLimits(backup, true),
+                  contents.extensions.length > 0 && `Needs ${contents.extensions.join(', ')}`,
+                ]
+                  .filter(Boolean)
+                  .join('. '),
               ],
               backup.serverVersion !== null && ['Made from', `PostgreSQL ${backup.serverVersion}`],
               ['Kind of file', backupFormat(backup)],
@@ -248,17 +254,23 @@ function Trust({ backup }: { backup: Backup }) {
 function ByHand({ backup }: { backup: Backup }) {
   const name = (backup.path.split('/').at(-1) ?? '').replace(/\.age$/, '')
   const file = /^[\w.-]+$/.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`
-  const target = '"postgres://user:password@host:5432/new_database"'
+  const onlyRows = hasOnlyRows(backup.contents)
+  const target = `"postgres://user:password@host:5432/${onlyRows ? 'database' : 'new_database'}"`
+  // The other tables in that database should not end up with half of the rows.
+  const psql = onlyRows ? 'psql --set=ON_ERROR_STOP=1 --single-transaction' : 'psql'
   const command =
     backup.format === 'plain'
       ? name.endsWith('.gz')
-        ? `gunzip --stdout ${file} | psql ${target}`
-        : `psql ${target} --file=${file}`
-      : `pg_restore --no-owner --no-privileges --dbname=${target} ${file}`
+        ? `gunzip --stdout ${file} | ${psql} ${target}`
+        : `${psql} ${target} --file=${file}`
+      : `pg_restore ${onlyRows ? '--single-transaction' : '--no-owner --no-privileges'} --dbname=${target} ${file}`
   return (
     <>
       <p>
-        Create an empty database first, then run this with the PostgreSQL client tools
+        {onlyRows
+          ? 'This needs a database that has the same tables already. Run it'
+          : 'Create an empty database first, then run this'}{' '}
+        with the PostgreSQL client tools
         {backup.toolVersion && ` of version ${backup.toolVersion.split('.')[0]} or newer`}:
       </p>
       <Code text={command} label="Copy the command" />

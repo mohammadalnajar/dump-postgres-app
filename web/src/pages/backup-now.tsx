@@ -62,7 +62,12 @@ function Content({
           value={form.value.note}
           onChange={(note) => form.set({ note })}
         />
-        <ExtraSafety testRestore={form.value.testRestore} offsite={form.value.offsite} onChange={form.set} />
+        <ExtraSafety
+          testRestore={form.value.testRestore}
+          offsite={form.value.offsite}
+          onlyRows={form.value.options.contents === 'data'}
+          onChange={form.set}
+        />
         <More label="What is in the backup">
           <DumpOptionsFields
             databaseId={database.id}

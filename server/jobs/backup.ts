@@ -134,7 +134,7 @@ export async function dumpToFile(
   say: (detail: string) => void,
 ): Promise<Dump> {
   const { backups, settings } = services
-  await requireSpace(services, source.database.id)
+  await requireSpace(services, source.database.id, options)
   const { enabled, recipient } = settings.get('encryption')
   const encrypted = enabled && recipient !== null
   const startedAt = Date.now()
@@ -324,10 +324,10 @@ async function testNow(
 }
 
 /** Stops before the disk is full, which would also stop other programs on the server. */
-async function requireSpace(services: Services, databaseId: string): Promise<void> {
+async function requireSpace(services: Services, databaseId: string, options: DumpOptions): Promise<void> {
   const disk = await services.backups.disk()
   if (!disk) return
-  const last = services.backups.newest(databaseId)?.size_bytes ?? 0
+  const last = services.backups.lastSize(databaseId, options) ?? 0
   const needed = Math.max(LEAST_FREE, last * 1.1)
   if (disk.free >= needed) return
   throw new AppError(

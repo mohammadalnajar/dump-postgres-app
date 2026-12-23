@@ -3,7 +3,8 @@ import { DatabaseBackup, Pencil, Play, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { describeCron } from '../../../shared/cron.ts'
-import { formatBytes, plural } from '../../../shared/format.ts'
+import { formatBytes, joinWords, plural } from '../../../shared/format.ts'
+import { describeLimits } from '../../../shared/options.ts'
 import { describeRetention } from '../../../shared/retention.ts'
 import type { Database, Run, Schedule } from '../../../shared/types.ts'
 import { api, toApiError } from '../lib/api.ts'
@@ -133,11 +134,10 @@ function ScheduleCard({ schedule }: { schedule: Schedule }) {
   const [open, setOpen] = useState<'delete' | null>(null)
   const running = schedule.lastRun !== null && isActive(schedule.lastRun)
   const extras = [
-    schedule.testRestore && 'restored as a test',
+    schedule.testRestore && schedule.options.contents !== 'data' && 'restored as a test',
     schedule.offsite && 'copied off-site',
-    schedule.options.contents === 'schema' && 'structure only',
-    schedule.options.contents === 'data' && 'rows only',
   ].filter((extra) => extra !== false)
+  const limits = describeLimits(schedule.options)
 
   const toggle = async (enabled: boolean) => {
     try {
@@ -168,8 +168,9 @@ function ScheduleCard({ schedule }: { schedule: Schedule }) {
           </p>
           <p className="text-muted">
             {describeRetention(schedule.retention)}.
-            {extras.length > 0 && ` Each one is ${extras.join(', ')}.`}
+            {extras.length > 0 && ` Each one is ${joinWords(extras)}.`}
           </p>
+          {limits && <p>{limits}</p>}
           <p className="mt-1">
             {!schedule.enabled ? (
               <StateLabel state="none">Switched off</StateLabel>

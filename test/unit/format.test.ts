@@ -8,6 +8,8 @@ import {
   joinWords,
   plural,
 } from '../../shared/format.ts'
+import { DEFAULT_DUMP_OPTIONS, describeLimits } from '../../shared/options.ts'
+import type { DumpOptions } from '../../shared/schemas.ts'
 
 test('sizes have three digits and never say "1000 KB"', () => {
   const sizes: [number, string][] = [
@@ -62,4 +64,26 @@ test('lists and numbers in words', () => {
   assert.equal(formatContents({ tables: 3, rows: null }), '3 tables', 'nobody counted the rows')
   assert.equal(formatContents({ tables: 0, rows: 5 }), '5 rows', 'a backup with only rows')
   assert.equal(plural(12_500, 'row'), '12,500 rows')
+})
+
+test('a backup says what is not in it', () => {
+  const limits = (options: Partial<DumpOptions>, all?: boolean) =>
+    describeLimits({ ...DEFAULT_DUMP_OPTIONS, ...options }, all)
+  assert.equal(limits({}), null)
+  assert.equal(limits({ ownership: false, format: 'plain' }), null, 'the data is all there')
+  assert.equal(limits({ contents: 'schema' }), 'Only the structure, no rows')
+  assert.equal(limits({ contents: 'data' }), 'Only the rows, no tables')
+  assert.equal(limits({ includeSchemas: ['sales'] }), 'Only the schema “sales”')
+  assert.equal(limits({ excludeSchemas: ['a', 'b'] }), 'Without the schemas “a” and “b”')
+  const names = { includeSchemas: ['a', 'b', 'c'], excludeTableData: ['a.log'] }
+  assert.equal(limits(names), 'Only 3 schemas. Without the rows of the table “a.log”')
+  assert.equal(
+    limits(names, true),
+    'Only the schemas “a”, “b” and “c”. Without the rows of the table “a.log”',
+  )
+  assert.equal(
+    limits({ contents: 'schema', excludeTableData: ['a.log'] }),
+    'Only the structure, no rows',
+    'then no table has rows',
+  )
 })
