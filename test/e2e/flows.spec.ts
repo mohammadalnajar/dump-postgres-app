@@ -81,6 +81,11 @@ test('from an empty server to a restored backup', async ({ page, empty }) => {
   expect(file.name).toMatch(/\.dump$/)
   expect(file.bytes.subarray(0, 5).toString()).toBe('PGDMP')
 
+  // By hand, the server has to be new enough too: an older one gives hundreds of errors.
+  await page.getByText('Restore it by hand, without this app').click()
+  await expect(page.getByText(/on a server with PostgreSQL \d+ or newer\. Then run this/)).toBeVisible()
+  await looksRight(page, 'restore by hand')
+
   // Into a new database, which leaves everything else alone.
   await link(page, 'Restore').click()
   await page.getByLabel('Name of the new database').fill(`${dbname}_again`)

@@ -128,6 +128,8 @@ You are never tied to this app. Every backup is a normal PostgreSQL file, and it
 pg_restore --no-owner --no-privileges --dbname="postgres://user:password@host:5432/new_database" shop.dump
 ```
 
+Use a server and a `pg_restore` that are at least as new as the server that the backup came from. The page of the backup says which version that is.
+
 Encrypted files end in `.age`. Open them first, with your recovery key and [age](https://github.com/FiloSottile/age) 1.3 or newer:
 
 ```bash
