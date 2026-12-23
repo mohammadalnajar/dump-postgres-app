@@ -4,13 +4,9 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { cronProblem } from '../../shared/cron.ts'
 import { joinWords, plural } from '../../shared/format.ts'
+import { DEFAULT_DUMP_OPTIONS } from '../../shared/options.ts'
 import { KEEP_EVERYTHING } from '../../shared/retention.ts'
-import {
-  DEFAULT_DUMP_OPTIONS,
-  type DumpOptions,
-  dumpOptions,
-  type RetentionPolicy,
-} from '../../shared/schemas.ts'
+import { type DumpOptions, dumpOptions, type RetentionPolicy } from '../../shared/schemas.ts'
 import type { ImportReport } from '../../shared/types.ts'
 import type { DatabaseRow } from '../data/databases.ts'
 import { findNewFiles, type legacyStamp, type Owner } from '../data/find-files.ts'

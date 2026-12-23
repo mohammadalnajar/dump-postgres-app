@@ -10,15 +10,19 @@ export class RunLog {
   #end = ''
   #dropped = 0
   #pending = ''
+  /** Characters written so far, including those that were left out. */
+  #written: number
 
   constructor(timezone: string, before = '') {
     this.#start = before
+    this.#written = before.length
     this.#clock = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, timeStyle: 'medium' })
   }
 
   add(line: string): void {
     const text = `${this.#clock.format(Date.now())}  ${line}\n`
     this.#pending += text
+    this.#written += text.length
     if (this.#start.length < KEEP_START) {
       this.#start += text
       return
@@ -37,10 +41,14 @@ export class RunLog {
     return this.#start + gap + this.#end
   }
 
-  /** What was added since the last call. */
-  takeNew(): string {
+  get written(): number {
+    return this.#written
+  }
+
+  /** What was added since the last call, and the place in the log where it starts. */
+  takeNew(): { text: string; from: number } {
     const text = this.#pending
     this.#pending = ''
-    return text
+    return { text, from: this.#written - text.length }
   }
 }

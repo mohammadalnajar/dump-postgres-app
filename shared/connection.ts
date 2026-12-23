@@ -1,4 +1,4 @@
-import { SSL_MODES, type SslMode } from './schemas.ts'
+import { SSL_MODES, type SslMode } from './options.ts'
 
 export interface ParsedConnection {
   host: string

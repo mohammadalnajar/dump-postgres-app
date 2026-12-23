@@ -1,8 +1,9 @@
 import { z } from 'zod'
+import { COMPRESSIONS, FORMATS, SSL_MODES } from './options.ts'
 
 /**
- * Everything the browser may send. The server parses requests with these
- * schemas and the forms use the same ones, so both sides agree on the rules.
+ * Everything the browser may send. The rules exist only here, on the server's
+ * side: the forms show the messages of a refused request at the right field.
  */
 
 const CONTROL = /[\p{Cc}]/u
@@ -20,7 +21,18 @@ const secret = z
   .max(4000, 'This is too long.')
   .refine((value) => !value.includes('\0'), 'This contains a character that is not allowed.')
 
-const count = (max: number) => z.number().int().min(0).max(max)
+const count = (max: number) =>
+  z
+    .number({ error: 'Enter a number.' })
+    .int('Enter a whole number.')
+    .min(0, 'This cannot be less than 0.')
+    .max(max, `This can be at most ${max.toLocaleString('en')}.`)
+
+const port = z
+  .number({ error: 'Enter the port as a number.' })
+  .int('Enter the port as a whole number.')
+  .min(1, 'A port is between 1 and 65535.')
+  .max(65535, 'A port is between 1 and 65535.')
 
 const httpUrl = z
   .url({ protocol: /^https?$/, error: 'Enter a full address that starts with https:// or http://.' })
@@ -40,17 +52,10 @@ export const passwordInput = z.object({ current: secret, next: secret })
 
 // ── Databases ────────────────────────────────────────────────────────────────
 
-export const SSL_MODES = ['prefer', 'require', 'verify-full', 'disable'] as const
-export type SslMode = (typeof SSL_MODES)[number]
-
 export const databaseInput = z.object({
   name: line('A name', 80),
   host: line('The host', 255).refine((value) => !/\s/.test(value), 'A host has no spaces in it.'),
-  port: z
-    .number({ error: 'The port must be a number.' })
-    .int('The port must be a whole number.')
-    .min(1, 'The port must be 1 to 65535.')
-    .max(65535, 'The port must be 1 to 65535.'),
+  port,
   dbname: line('The database', 255),
   username: line('The user', 255),
   /** Left out: keep the saved password. Empty: connect without one. */
@@ -78,9 +83,6 @@ export const databaseDeleteInput = z.object({ deleteBackups: z.boolean() })
 
 const nameList = z.array(line('A name', 300)).max(500)
 
-export const FORMATS = ['custom', 'plain'] as const
-export const COMPRESSIONS = ['gzip', 'zstd', 'none'] as const
-
 export const dumpOptions = z
   .object({
     /** custom: compact, can be restored selectively. plain: a readable .sql file. */
@@ -106,17 +108,6 @@ export const dumpOptions = z
     error: 'SQL files can be compressed with gzip only.',
   })
 export type DumpOptions = z.infer<typeof dumpOptions>
-
-export const DEFAULT_DUMP_OPTIONS: DumpOptions = {
-  format: 'custom',
-  compression: 'gzip',
-  contents: 'all',
-  includeSchemas: [],
-  excludeSchemas: [],
-  excludeTableData: [],
-  ownership: true,
-  portable: false,
-}
 
 export const backupNowInput = z.object({
   options: dumpOptions,
@@ -191,7 +182,7 @@ export type RestoreInput = z.infer<typeof restoreInput>
 export const emailInput = z.object({
   enabled: z.boolean(),
   host: z.string().trim().max(255),
-  port: z.number().int().min(1).max(65535),
+  port,
   /** tls: encrypted from the start (465). starttls: upgraded, required (587). none: plain text. */
   security: z.enum(['tls', 'starttls', 'none']),
   username: z.string().trim().max(255),

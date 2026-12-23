@@ -186,4 +186,8 @@ export function toRun(row: RunRow): Run {
   }
 }
 
-export const toRunDetail = (row: RunRow): RunDetail => ({ ...toRun(row), log: row.log })
+export const toRunDetail = (row: RunRow): RunDetail => ({
+  ...toRun(row),
+  log: row.log,
+  logEnd: row.log.length,
+})

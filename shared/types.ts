@@ -1,4 +1,5 @@
-import type { DumpOptions, RetentionPolicy, SslMode } from './schemas.ts'
+import type { SslMode } from './options.ts'
+import type { DumpOptions, RetentionPolicy } from './schemas.ts'
 
 /** What the server sends to the browser. All times are milliseconds since 1970. */
 
@@ -49,6 +50,8 @@ export interface Run {
 
 export interface RunDetail extends Run {
   log: string
+  /** How many characters were written so far. Live lines say where they start, so none is missed. */
+  logEnd: number
 }
 
 export type Verification = 'unverified' | 'intact' | 'restorable' | 'failed'
@@ -284,7 +287,7 @@ export interface Page<T> {
 
 export type LiveEvent =
   | { type: 'run'; run: Run }
-  | { type: 'log'; runId: string; text: string }
+  | { type: 'log'; runId: string; text: string; from: number }
   | { type: 'changed'; topics: ('databases' | 'schedules' | 'backups' | 'settings')[] }
 
 export interface ApiErrorBody {

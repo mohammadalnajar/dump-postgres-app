@@ -1,5 +1,6 @@
 import { formatBytes, formatDuration, plural } from '../../shared/format.ts'
-import { DEFAULT_DUMP_OPTIONS, type RestoreInput } from '../../shared/schemas.ts'
+import { DEFAULT_DUMP_OPTIONS } from '../../shared/options.ts'
+import type { RestoreInput } from '../../shared/schemas.ts'
 import type { RunStep } from '../../shared/types.ts'
 import type { BackupRow } from '../data/backups.ts'
 import type { DatabaseRow } from '../data/databases.ts'

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { DEFAULT_DUMP_OPTIONS, type DumpOptions } from '../../shared/schemas.ts'
+import { DEFAULT_DUMP_OPTIONS } from '../../shared/options.ts'
+import type { DumpOptions } from '../../shared/schemas.ts'
 import type { Backup } from '../../shared/types.ts'
 import { type Client, items, startTestApp, type TestApp, USER } from '../helpers/app.ts'
 import { FINGERPRINT, startPostgres, type TestPostgres, TRICKY_DATA } from '../helpers/postgres.ts'
@@ -216,7 +217,7 @@ test('a run can be cancelled, and then leaves nothing behind', async () => {
   assert.equal((await client.post(`/api/runs/${started.body.id}/cancel`)).status, 200)
   const run = await client.finished(started)
   assert.equal(run.status, 'cancelled')
-  assert.equal(run.summary, `Cancelled by ${USER.username}.`)
+  assert.equal(run.summary, `Stopped by ${USER.username}.`)
   const left = readdirSync(join(app.dir, 'backups', 'shop')).filter((name) => name.endsWith('.partial'))
   assert.deepEqual(left, [])
   await lock

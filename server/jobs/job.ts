@@ -1,4 +1,4 @@
-import type { RunStep, StepKey } from '../../shared/types.ts'
+import type { RunDetail, RunStep, StepKey } from '../../shared/types.ts'
 import { type RunRow, toRun } from '../data/runs.ts'
 import { inContainer } from '../lib/system.ts'
 import type { ErrorContext, Explained } from '../pg/errors.ts'
@@ -8,12 +8,12 @@ import { RunLog } from './run-log.ts'
 const PUBLISH_EVERY = 250
 const SAVE_EVERY = 2000
 
-/** Someone pressed "Cancel". */
+/** Someone pressed "Stop". */
 export class Cancelled extends Error {
   readonly by: string
 
   constructor(by: string) {
-    super(`Cancelled by ${by}`)
+    super(`Stopped by ${by}`)
     this.name = 'Cancelled'
     this.by = by
   }
@@ -121,6 +121,11 @@ export class Job {
     })
   }
 
+  /** The run as it is at this moment. What is saved can be two seconds old. */
+  get detail(): RunDetail {
+    return { ...toRun(this.run), log: this.#log.text(), logEnd: this.#log.written }
+  }
+
   setBackup(id: string): void {
     this.#save({ backup_id: id })
   }
@@ -163,8 +168,8 @@ export class Job {
 
   #emit(): void {
     const { bus } = this.#services
-    const text = this.#log.takeNew()
-    if (text) bus.emit({ type: 'log', runId: this.run.id, text })
+    const { text, from } = this.#log.takeNew()
+    if (text) bus.emit({ type: 'log', runId: this.run.id, text, from })
     bus.emit({ type: 'run', run: toRun(this.run) })
   }
 }

@@ -36,8 +36,7 @@ export function toSchedule(services: Services, row: ScheduleRow): Schedule {
 type DayCounts = Map<string, Map<string, { good: number; warning: number; failed: number }>>
 
 /** Backup runs per database and calendar day, for the 30-day strips. */
-function countDays(services: Services, now: number): DayCounts {
-  const { timezone } = services.config
+function countDays(services: Services, timezone: string, now: number): DayCounts {
   const counts: DayCounts = new Map()
   for (const run of services.runs.backupRunsSince(now - (DAYS + 1) * DAY)) {
     if (!run.database_id) continue
@@ -71,10 +70,11 @@ function toDays(counts: DayCounts, databaseId: string, timezone: string, now: nu
 export function toDatabase(
   services: Services,
   row: DatabaseRow,
+  timezone: string,
   counts?: DayCounts,
   now = Date.now(),
 ): Database {
-  const { backups, config, runs, schedules } = services
+  const { backups, runs, schedules } = services
   const plans = schedules.forDatabase(row.id)
   const last = backups.newest(row.id)
   const totals = backups.totals(row.id)
@@ -93,7 +93,7 @@ export function toDatabase(
     serverVersion: row.server_version,
     sizeBytes: row.size_bytes,
     health: healthOf(plans, last, lastRun ? toRun(lastRun) : null, now),
-    days: toDays(counts ?? countDays(services, now), row.id, config.timezone, now),
+    days: toDays(counts ?? countDays(services, timezone, now), row.id, timezone, now),
     scheduleCount: plans.filter((plan) => plan.enabled === 1).length,
     nextRunAt: next.length > 0 ? Math.min(...next) : null,
     lastBackup: last ? toBackup(last) : null,
@@ -146,19 +146,22 @@ const failing = (run: Run): Health => ({
   reason: `The last backup failed. ${run.error?.message ?? ''}`.trim(),
 })
 
-export function listDatabases(services: Services, now = Date.now()): Database[] {
-  const counts = countDays(services, now)
-  return services.databases.list().map((row) => toDatabase(services, row, counts, now))
+export function listDatabases(services: Services, timezone: string, now = Date.now()): Database[] {
+  const counts = countDays(services, timezone, now)
+  return services.databases.list().map((row) => toDatabase(services, row, timezone, counts, now))
 }
 
-export async function buildOverview(services: Services, twoFactor: boolean): Promise<Overview> {
+export async function buildOverview(
+  services: Services,
+  { timezone, twoFactor }: { timezone: string; twoFactor: boolean },
+): Promise<Overview> {
   const { backups, runs, settings } = services
   const totals = backups.totals()
   const notifications = settings.get('notifications')
   const encryption = settings.get('encryption')
   const disk = await backups.disk()
   return {
-    databases: listDatabases(services),
+    databases: listDatabases(services, timezone),
     active: runs.active().map(toRun),
     recent: runs.list({ limit: 6 }).items,
     backupCount: totals.count,

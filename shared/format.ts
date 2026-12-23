@@ -42,14 +42,22 @@ export function formatRelative(at: number, now: number): string {
   return diff > 0 ? `in ${text}` : `${text} ago`
 }
 
+const dayFormats = new Map<string, Intl.DateTimeFormat>()
+
 /** Calendar day in a time zone, as YYYY-MM-DD. */
 export function dayKey(at: number, timezone: string): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(at)
+  let format = dayFormats.get(timezone)
+  if (!format) {
+    // Making one of these takes far longer than using it.
+    format = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+    dayFormats.set(timezone, format)
+  }
+  return format.format(at)
 }
 
 /** Joins words the way people write them: "a", "a and b", "a, b and c". */

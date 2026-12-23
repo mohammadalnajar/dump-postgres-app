@@ -12,8 +12,9 @@ import {
   scheduleToggleInput,
   verifyInput,
 } from '../../shared/schemas.ts'
+import { validTimezone } from '../config.ts'
 import { type BackupRow, toBackup } from '../data/backups.ts'
-import { toRun, toRunDetail } from '../data/runs.ts'
+import { toRun } from '../data/runs.ts'
 import { busyBackups, deleteBackup } from '../jobs/clean-up.ts'
 import { markImportRead } from '../legacy/import.ts'
 import { AppError } from '../lib/errors.ts'
@@ -42,8 +43,13 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
   const note = (c: Ctx, action: string, target?: string, detail?: string) =>
     audit.add({ actor: actor(c), action, target, detail, ip: clientIp(c, config.trustProxy) })
 
+  /** Days begin and end where the visitor is, which is often not where the server is. */
+  const zone = (c: Ctx) => validTimezone(c.req.query('tz')) ?? config.timezone
+
   routes.get('/overview', async (c) =>
-    c.json(await buildOverview(services, c.get('user').totp_secret !== null)),
+    c.json(
+      await buildOverview(services, { timezone: zone(c), twoFactor: c.get('user').totp_secret !== null }),
+    ),
   )
 
   routes.delete('/overview/imported', (c) => {
@@ -68,13 +74,13 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
     }
   }
 
-  routes.get('/databases', (c) => c.json(listDatabases(services)))
+  routes.get('/databases', (c) => c.json(listDatabases(services, zone(c))))
 
   routes.post('/databases', async (c) => {
     const row = databases.create(await readBody(c, databaseInput))
     note(c, 'database.created', row.name, `${row.host}:${row.port}/${row.dbname}`)
     bus.emit({ type: 'changed', topics: ['databases'] })
-    return c.json(toDatabase(services, row), 201)
+    return c.json(toDatabase(services, row, zone(c)), 201)
   })
 
   routes.post('/databases/test', async (c) => {
@@ -82,7 +88,9 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
     return c.json(await look(c, databases.targetFromForm(input, id)))
   })
 
-  routes.get('/databases/:id', (c) => c.json(toDatabase(services, databases.require(param(c, 'id')))))
+  routes.get('/databases/:id', (c) =>
+    c.json(toDatabase(services, databases.require(param(c, 'id')), zone(c))),
+  )
 
   routes.get('/databases/:id/inspect', async (c) => {
     const row = databases.require(param(c, 'id'))
@@ -95,7 +103,7 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
     const row = databases.update(param(c, 'id'), await readBody(c, databaseInput))
     note(c, 'database.changed', row.name, `${row.host}:${row.port}/${row.dbname}`)
     bus.emit({ type: 'changed', topics: ['databases', 'schedules'] })
-    return c.json(toDatabase(services, row))
+    return c.json(toDatabase(services, row, zone(c)))
   })
 
   routes.delete('/databases/:id', async (c) => {
@@ -106,7 +114,7 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
       throw new AppError(
         409,
         'busy',
-        'Something is still running for this database. Wait for it, or cancel it first.',
+        'Something is still running for this database. Wait for it, or stop it first.',
       )
     }
     if (deleteBackups) {
@@ -285,7 +293,7 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
     )
   })
 
-  routes.get('/runs/:id', (c) => c.json(toRunDetail(runs.require(param(c, 'id')))))
+  routes.get('/runs/:id', (c) => c.json(runner.detail(param(c, 'id'))))
 
   routes.post('/runs/:id/cancel', (c) => {
     const row = runs.require(param(c, 'id'))

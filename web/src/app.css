@@ -1,0 +1,313 @@
+@import "tailwindcss";
+@import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
+@import "@fontsource-variable/atkinson-hyperlegible-mono/wght.css";
+
+/*
+ * One rule for colour: it says how something is doing, and nothing else.
+ * Buttons, links and headings are ink. So green, amber and red always mean the
+ * same thing, and every one of them comes with a shape or a word.
+ *
+ * The tones were chosen by calculation: text has a contrast of at least 4.5:1,
+ * marks have 3:1, and the three states stay apart for colour-blind people.
+ */
+:root {
+  color-scheme: light dark;
+
+  --bg: light-dark(#f3f5f4, #0e1413);
+  --surface: light-dark(#ffffff, #161e1c);
+  --sunken: light-dark(#e8eceb, #1f2927);
+  --line: light-dark(#d3dad8, #2a3633);
+  --edge: light-dark(#75847f, #6a7a76);
+  --ink: light-dark(#14201e, #e7edeb);
+  --muted: light-dark(#54635f, #9caba7);
+
+  --good: light-dark(#0b6e4c, #5ccb9a);
+  --good-fill: light-dark(#067f5c, #1fb895);
+  --good-soft: light-dark(#ddf1e8, #12322a);
+  --warn: light-dark(#855300, #e9b454);
+  --warn-fill: light-dark(#bd821a, #d78707);
+  --warn-soft: light-dark(#fbebcb, #38290e);
+  --bad: light-dark(#a81e3a, #f58a9c);
+  --bad-fill: light-dark(#d63150, #db3f62);
+  --bad-soft: light-dark(#fbe2e6, #401722);
+  --live: light-dark(#1a5c9e, #7db9ee);
+  --live-fill: light-dark(#2c79c5, #4a94d8);
+  --live-soft: light-dark(#deebf8, #142c42);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@theme {
+  --color-*: initial;
+}
+@theme inline {
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-edge: var(--edge);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-good: var(--good);
+  --color-good-fill: var(--good-fill);
+  --color-good-soft: var(--good-soft);
+  --color-warn: var(--warn);
+  --color-warn-fill: var(--warn-fill);
+  --color-warn-soft: var(--warn-soft);
+  --color-bad: var(--bad);
+  --color-bad-fill: var(--bad-fill);
+  --color-bad-soft: var(--bad-soft);
+  --color-live: var(--live);
+  --color-live-fill: var(--live-fill);
+  --color-live-soft: var(--live-soft);
+
+  --font-sans: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono Variable", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    background: var(--bg);
+    color: var(--ink);
+    /* Room for the bar at the bottom of a phone, so that a focused field is never behind it. */
+    scroll-padding-block: 1.5rem 6rem;
+  }
+  body {
+    min-height: 100dvh;
+    line-height: 1.5;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #root {
+    min-height: 100dvh;
+  }
+  h1,
+  h2,
+  h3 {
+    font-weight: 650;
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  a {
+    text-underline-offset: 0.18em;
+    text-decoration-thickness: 1px;
+  }
+  button,
+  summary,
+  label,
+  select {
+    cursor: pointer;
+  }
+  button:disabled,
+  [aria-disabled="true"] {
+    cursor: default;
+  }
+  ::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+  :focus-visible {
+    outline: 3px solid var(--live-fill);
+    outline-offset: 2px;
+  }
+  /* Headings get the focus after a page change, for screen readers. */
+  h1:focus-visible,
+  [tabindex="-1"]:focus-visible {
+    outline: none;
+  }
+  /*
+   * Drawn here, because in dark mode browsers fill empty boxes with grey, which
+   * looks like "not available". The marks are borders: those stay visible in the
+   * high-contrast mode of Windows.
+   */
+  input:is([type="checkbox"], [type="radio"]) {
+    appearance: none;
+    display: grid;
+    place-content: center;
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    background: var(--surface);
+    border: 1.5px solid var(--edge);
+    border-radius: 0.3125rem;
+    cursor: pointer;
+    &:checked {
+      background: var(--ink);
+      border-color: var(--ink);
+    }
+    &:checked::before {
+      content: "";
+      width: 0.6875rem;
+      height: 0.375rem;
+      border: solid var(--surface);
+      border-width: 0 0 2.5px 2.5px;
+      transform: translateY(-1.5px) rotate(-45deg);
+    }
+    &:disabled {
+      background: var(--sunken);
+      border-color: var(--line);
+      cursor: default;
+    }
+  }
+  input[type="radio"] {
+    border-radius: 50%;
+    &:checked::before {
+      width: 0;
+      height: 0;
+      border-width: 0.25rem;
+      border-radius: 50%;
+      transform: none;
+    }
+  }
+  dialog {
+    color: inherit;
+  }
+  dialog::backdrop {
+    background: rgb(8 14 13 / 0.55);
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  noscript {
+    display: block;
+    padding: 2rem;
+  }
+}
+
+@utility panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
+}
+
+@utility control {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 0.5rem;
+  &[aria-invalid="true"] {
+    border-color: var(--bad-fill);
+    box-shadow: 0 0 0 1px var(--bad-fill);
+  }
+}
+
+@utility link {
+  text-decoration-line: underline;
+  text-decoration-color: var(--edge);
+  &:hover {
+    text-decoration-color: currentColor;
+    text-decoration-thickness: 2px;
+  }
+}
+
+/*
+ * One day on the strip. The gap belongs to the day, so there is no dead space
+ * for the pointer. The mark itself is drawn inside.
+ */
+.tape-day {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+  padding-inline: 1px;
+  &::before,
+  &::after {
+    content: "";
+    width: 100%;
+    max-width: 1rem;
+    margin-inline: auto;
+    border-radius: 2px;
+  }
+  &[data-state="good"]::before {
+    flex: 1;
+    background: var(--good-fill);
+  }
+  &[data-state="warning"]::before {
+    flex: 1;
+    background: var(--warn-fill);
+  }
+  &[data-state="warning"]::after {
+    height: 22%;
+    background: var(--warn-fill);
+  }
+  &[data-state="failed"]::before {
+    flex: 1;
+    border: 2px solid var(--bad-fill);
+  }
+  &[data-state="none"]::before {
+    height: 3px;
+    background: var(--edge);
+  }
+}
+.tape-day-active {
+  background: var(--sunken);
+  border-radius: 3px;
+}
+
+.meter {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 0.5rem;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--sunken);
+  &::-webkit-progress-bar {
+    background: transparent;
+  }
+  &::-webkit-progress-value {
+    background: var(--live-fill);
+    border-radius: 1rem;
+    transition: width 0.25s linear;
+  }
+  &::-moz-progress-bar {
+    background: var(--live-fill);
+    border-radius: 1rem;
+  }
+  /* The end is not known: the bar breathes instead of guessing. */
+  &:indeterminate {
+    background: var(--live-fill);
+    opacity: 0.45;
+    &::-moz-progress-bar {
+      background: transparent;
+    }
+  }
+}
+
+@keyframes appear {
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] {
+    animation: rise 0.16s ease-out;
+  }
+  .meter:indeterminate {
+    animation: breathe 1.6s ease-in-out infinite alternate;
+  }
+  @keyframes breathe {
+    from {
+      opacity: 0.2;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(0.5rem);
+    }
+  }
+}

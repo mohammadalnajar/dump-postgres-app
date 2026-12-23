@@ -1,9 +1,9 @@
 import { formatDuration } from '../../shared/format.ts'
 import type { RestoreInput } from '../../shared/schemas.ts'
-import type { RunTrigger } from '../../shared/types.ts'
+import type { RunDetail, RunTrigger } from '../../shared/types.ts'
 import type { BackupRow } from '../data/backups.ts'
 import type { DatabaseRow } from '../data/databases.ts'
-import { type NewRun, type RunRow, toRun } from '../data/runs.ts'
+import { type NewRun, type RunRow, toRun, toRunDetail } from '../data/runs.ts'
 import { optionsOf, type ScheduleRow } from '../data/schedules.ts'
 import { AppError, errorMessage } from '../lib/errors.ts'
 import { log } from '../lib/log.ts'
@@ -20,13 +20,20 @@ const PIPELINES = { backup, verify, restore, copy }
 /** Told about every run of a schedule that has ended, to plan retries and send messages. */
 export type AfterRun = (run: RunRow, outcome: { warnings: string[]; error: Explained | null }) => void
 
+interface Active {
+  job: Job
+  controller: AbortController
+  lock: string
+  ended: Promise<void>
+}
+
 /**
  * Carries out runs, a few at a time. The queue is kept in the database, so work
  * that was waiting is still there after a restart.
  */
 export class Runner {
   readonly #services: Services
-  readonly #active = new Map<string, { controller: AbortController; lock: string; ended: Promise<void> }>()
+  readonly #active = new Map<string, Active>()
   #accepting = false
   afterRun: AfterRun = () => {}
 
@@ -142,11 +149,15 @@ export class Runner {
       active.controller.abort(new Cancelled(actor))
     } else if (row.status === 'queued') {
       const job = new Job(this.#services, row, new AbortController().signal)
-      job.finish('cancelled', `Cancelled by ${actor} before it started.`)
+      job.finish('cancelled', `Stopped by ${actor} before it started.`)
       this.#tellAfter(job, null)
     } else {
       throw new AppError(409, 'already-ended', 'This run has already ended.')
     }
+  }
+
+  detail(id: string): RunDetail {
+    return this.#active.get(id)?.job.detail ?? toRunDetail(this.#services.runs.require(id))
   }
 
   /** Waits until nothing is running or waiting. For tests and a clean stop. */
@@ -168,17 +179,18 @@ export class Runner {
       const lock = lockOf(row)
       if ([...this.#active.values()].some((other) => other.lock === lock)) continue
       const controller = new AbortController()
-      const ended = this.#execute(runs.require(row.id), controller).finally(() => {
+      const job = new Job(this.#services, runs.require(row.id), controller.signal)
+      const ended = this.#execute(job, controller).finally(() => {
         this.#active.delete(row.id)
         this.#pump()
       })
-      this.#active.set(row.id, { controller, lock, ended })
+      this.#active.set(row.id, { job, controller, lock, ended })
     }
   }
 
-  async #execute(row: RunRow, controller: AbortController): Promise<void> {
+  async #execute(job: Job, controller: AbortController): Promise<void> {
     const { runTimeoutMs } = this.#services.config
-    const job = new Job(this.#services, row, controller.signal)
+    const row = job.run
     const timer = setTimeout(() => {
       controller.abort(
         new AppError(
