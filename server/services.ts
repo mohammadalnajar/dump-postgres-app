@@ -11,7 +11,7 @@ import { Runs } from './data/runs.ts'
 import { Schedules } from './data/schedules.ts'
 import { Db } from './db/index.ts'
 import { Bus } from './lib/bus.ts'
-import { loadMasterKey, SecretBox } from './lib/crypto.ts'
+import { loadMasterKey, SecretBox, WITHOUT_KEY } from './lib/crypto.ts'
 import { log } from './lib/log.ts'
 import { inContainer } from './lib/system.ts'
 import { Notifier } from './notify/notifier.ts'
@@ -46,7 +46,7 @@ export async function createServices(config: Config, toolbox?: Toolbox): Promise
 
   const dbPath = join(config.dataDir, 'app.db')
   const isNew = !existsSync(dbPath)
-  const master = loadMasterKey(config.dataDir, config.encryptionKey)
+  const master = loadMasterKey(config.dataDir, config.encryptionKey, isNew)
   const db = new Db(dbPath)
   const box = new SecretBox(master.key)
   const settings = new Settings(db, box)
@@ -113,8 +113,8 @@ function checkKey(settings: Settings, box: SecretBox, source: string): void {
   if (known !== box.fingerprint()) {
     throw new Error(
       source === 'environment'
-        ? 'APP_ENCRYPTION_KEY is not the key that this data folder was encrypted with. Set the original key again.'
-        : 'data/secret.key is not the key that this data folder was encrypted with. Put the original file back, or set APP_ENCRYPTION_KEY.',
+        ? `APP_ENCRYPTION_KEY is not the key that this data folder was encrypted with. Set the original key again. ${WITHOUT_KEY}`
+        : `data/secret.key is not the key that this data folder was encrypted with. Put the original file back. ${WITHOUT_KEY}`,
     )
   }
 }

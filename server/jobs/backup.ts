@@ -11,6 +11,7 @@ import { newId } from '../lib/ids.ts'
 import { checkArchive } from '../pg/archive.ts'
 import { type PgEnv, pgEnv } from '../pg/connection.ts'
 import { dumpExtension, writeDump } from '../pg/dump.ts'
+import { contextOf } from '../pg/errors.ts'
 import { listTables, type Probe, probe } from '../pg/probe.ts'
 import { testRestore } from '../pg/sandbox.ts'
 import type { ScanResult } from '../pg/sql-scanner.ts'
@@ -103,7 +104,7 @@ export async function connect(
 ): Promise<Source> {
   const { config, databases, toolbox } = services
   const target = databases.target(database)
-  job.context = { ...job.context, host: target.host, port: target.port, username: target.username }
+  job.context = contextOf(target)
   const env = pgEnv(target, config.dataDir)
   const info = await probe(toolbox, env, job.signal)
   databases.remember(database.id, info.version, info.sizeBytes)

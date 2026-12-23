@@ -27,6 +27,8 @@ export interface Config {
   firstUserProblem?: string
   /** CRON_ENCRYPTION_KEY from version 1, only used to import its saved passwords. */
   legacyKey?: string
+  /** AUTO_CLEAN_DAYS from version 1, which deleted every older file. Becomes a rule of the imported schedules. */
+  legacyCleanDays: number
   maxConcurrentRuns: number
   runTimeoutMs: number
   sessionIdleMs: number
@@ -75,6 +77,7 @@ export function loadConfig(env: Env = process.env, root = resolve(import.meta.di
     firstUser: username && password && !problem ? { username, password } : undefined,
     firstUserProblem: problem,
     legacyKey: text('CRON_ENCRYPTION_KEY'),
+    legacyCleanDays: Math.max(0, Number.parseInt(text('AUTO_CLEAN_DAYS') ?? '', 10) || 0),
     maxConcurrentRuns: number('MAX_CONCURRENT_RUNS', 2, 1, 16),
     runTimeoutMs: number('RUN_TIMEOUT_HOURS', 12, 0.01, 240) * HOUR,
     sessionIdleMs: number('SESSION_IDLE_HOURS', 12, 0.1, 720) * HOUR,

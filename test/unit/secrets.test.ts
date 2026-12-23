@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -28,17 +28,17 @@ test('a sealed secret only opens with its key, in its own place, unchanged', () 
 test('the key is made once and only its owner can read it', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pgb-unit-'))
   t.after(() => rmSync(dir, { recursive: true }))
-  const made = loadMasterKey(dir, undefined)
-  assert.equal(made.created, true)
+  // With data but without the key, a new key would only hide what is wrong.
+  assert.throws(() => loadMasterKey(dir, undefined, false), /secret\.key is gone/)
+  assert.equal(existsSync(join(dir, 'secret.key')), false)
+  const made = loadMasterKey(dir, undefined, true)
   assert.equal(statSync(join(dir, 'secret.key')).mode & 0o777, 0o600)
-  const again = loadMasterKey(dir, undefined)
-  assert.equal(again.created, false)
-  assert.deepEqual(again.key, made.key)
+  assert.deepEqual(loadMasterKey(dir, undefined, false).key, made.key)
   const other = Buffer.alloc(32, 7)
-  assert.deepEqual(loadMasterKey(dir, other.toString('hex')).key, other)
-  assert.deepEqual(loadMasterKey(dir, other.toString('base64')).key, other)
+  assert.deepEqual(loadMasterKey(dir, other.toString('hex'), false).key, other)
+  assert.deepEqual(loadMasterKey(dir, other.toString('base64'), false).key, other)
   for (const key of ['short', 'x'.repeat(64), 'a'.repeat(63)]) {
-    assert.throws(() => loadMasterKey(dir, key), /32 random bytes/)
+    assert.throws(() => loadMasterKey(dir, key, true), /32 random bytes/)
   }
 })
 

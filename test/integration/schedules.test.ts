@@ -304,9 +304,15 @@ test('files that disappear are noticed, and an empty folder is not mistaken for 
   rmSync(folder, { recursive: true })
   renameSync(`${folder}-away`, folder)
 
+  // Without its key the app does not start with the old data, and says what to do.
+  const key = join(app.dir, 'data', 'secret.key')
+  rmSync(key)
+  await assert.rejects(app.restart(), /secret\.key is gone.* start again with an empty one/)
+  assert.equal(existsSync(key), false)
+
   // A new installation finds the files again, with their names and contents.
   rmSync(join(app.dir, 'data'), { recursive: true, force: true })
-  app = await app.restart()
+  app = await startTestApp({ toolbox: pg.toolbox, dir: app.dir })
   client = await app.signedIn()
   const found = await items<Backup>(client.get('/api/backups?limit=200'))
   assert.equal(found.length, all.length - 1)

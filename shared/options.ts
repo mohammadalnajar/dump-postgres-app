@@ -6,6 +6,13 @@ import type { DumpOptions } from './schemas.ts'
  */
 export const SSL_MODES = ['prefer', 'require', 'verify-full', 'disable'] as const
 export type SslMode = (typeof SSL_MODES)[number]
+/** The names in the form, which the advice about errors uses too. */
+export const SSL_LABELS: Record<SslMode, string> = {
+  prefer: 'Encrypted if the server can',
+  require: 'Always encrypted',
+  'verify-full': 'Always encrypted, and check the certificate',
+  disable: 'Never encrypted',
+}
 
 export const FORMATS = ['custom', 'plain'] as const
 export const COMPRESSIONS = ['gzip', 'zstd', 'none'] as const

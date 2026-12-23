@@ -7,6 +7,7 @@ import type { DatabaseRow } from '../data/databases.ts'
 import { AppError } from '../lib/errors.ts'
 import type { ArchiveSource } from '../pg/archive.ts'
 import { type PgEnv, pgEnv } from '../pg/connection.ts'
+import { contextOf } from '../pg/errors.ts'
 import { probe, runSql } from '../pg/probe.ts'
 import {
   addExtensions,
@@ -60,7 +61,7 @@ export async function restore(job: Job, services: Services): Promise<string> {
   checkRestore(input, row, database)
 
   const target = databases.target(database)
-  job.context = { ...job.context, host: target.host, port: target.port, username: target.username }
+  job.context = contextOf(target)
   const env = pgEnv(target, config.dataDir)
   const tools = toolsFor(services, row)
   // First of all: a wrong password should not come up after an hour of downloading and reading.

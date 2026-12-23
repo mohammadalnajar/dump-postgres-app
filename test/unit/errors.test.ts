@@ -23,7 +23,7 @@ const MESSAGES: [text: string, code: string, retry: boolean][] = [
   [fatal('timeout expired'), 'timeout', true],
   [
     fatal('FATAL:  no pg_hba.conf entry for host "10.0.0.9", user "app", database "shop", no encryption'),
-    'tls-required',
+    'not-allowed',
     false,
   ],
   [
@@ -82,6 +82,39 @@ test('localhost inside a container gets its own advice', () => {
   )
   assert.match(explain(refused, { ...context, host: 'localhost' }).hint!, /host\.docker\.internal/)
   assert.doesNotMatch(explain(refused, { ...context, inContainer: false }).hint!, /docker/)
+})
+
+test('PostgreSQL on the machine itself refuses Docker twice, and each time the advice is exact', () => {
+  const here = { ...context, host: 'host.docker.internal', port: 5488 }
+  const from = 'connection to server at "host.docker.internal" (172.17.0.1), port 5488 failed:'
+  const refused = `psql: error: ${from} Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?`
+  assert.match(
+    explain(new Error(refused), here).hint!,
+    /listen_addresses = 'localhost,172\.17\.0\.1' in postgresql\.conf/,
+  )
+  // It tries with and without encryption, so it names both.
+  const entry = 'FATAL:  no pg_hba.conf entry for host "172.20.0.2", user "backup", database "shop"'
+  const unknown = `psql: error: ${from} ${entry}, SSL encryption\n${from} ${entry}, no encryption`
+  const found = explain(new Error(unknown), here)
+  assert.equal(found.message, 'The server does not let “backup” connect to “shop” from 172.20.0.2.')
+  assert.match(found.hint!, /pg_hba\.conf .*: host all backup 172\.16\.0\.0\/12 scram-sha-256$/)
+})
+
+test('the line for pg_hba.conf fits the address, the user and the kind of connection', () => {
+  const advice = (address: string, user: string, more: Partial<ErrorContext> = {}) =>
+    explain(
+      new Error(
+        fatal(
+          `FATAL:  no pg_hba.conf entry for host "${address}", user "${user}", database "shop", no encryption`,
+        ),
+      ),
+      { ...context, ...more },
+    ).hint!
+  assert.match(advice('10.0.0.9', 'app'), /host all app 10\.0\.0\.9\/32 scram-sha-256/)
+  assert.match(advice('2001:db8::9', 'my app'), /host all "my app" 2001:db8::9\/128 scram-sha-256/)
+  assert.match(advice('172.20.0.2', 'app', { inContainer: false }), /172\.20\.0\.2\/32/)
+  assert.match(advice('10.0.0.9', 'app', { sslMode: 'disable' }), /may only accept encrypted connections/)
+  assert.doesNotMatch(advice('10.0.0.9', 'app', { sslMode: 'prefer' }), /encrypted/)
 })
 
 test('an unknown message is shown as it is, without the noise around it', () => {

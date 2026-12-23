@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { connectionAdvice, parseConnectionString } from '../../../shared/connection.ts'
 import { formatBytes, plural } from '../../../shared/format.ts'
-import type { SslMode } from '../../../shared/options.ts'
+import { SSL_LABELS, SSL_MODES } from '../../../shared/options.ts'
 import type { DatabaseInput } from '../../../shared/schemas.ts'
 import type { Database, Inspection } from '../../../shared/types.ts'
 import { type ApiError, api, toApiError } from '../lib/api.ts'
@@ -37,12 +37,10 @@ const NEW: Values = {
   sslMode: 'prefer',
 }
 
-const SSL: { value: SslMode; label: string }[] = [
-  { value: 'prefer', label: 'Encrypted if the server can (usual choice)' },
-  { value: 'require', label: 'Always encrypted' },
-  { value: 'verify-full', label: 'Always encrypted, and check the certificate' },
-  { value: 'disable', label: 'Never encrypted' },
-]
+const SSL = SSL_MODES.map((value) => ({
+  value,
+  label: value === 'prefer' ? `${SSL_LABELS[value]} (usual choice)` : SSL_LABELS[value],
+}))
 
 /** Fills the form from what a hosting dashboard lets people copy. */
 function PasteField({ form }: { form: FormState<Values> }) {

@@ -158,7 +158,7 @@ function Content({ backup }: { backup: Backup }) {
               ['Size', formatBytes(backup.sizeBytes)],
               contents !== null && [
                 'Contents',
-                `${plural(contents.tables, 'table')}${contents.rows === null ? '' : `, about ${plural(contents.rows, 'row')}`}${contents.extensions.length > 0 ? `. Needs ${contents.extensions.join(', ')}` : ''}`,
+                `${plural(contents.tables, 'table')}${contents.rows === null ? '' : ` with ${plural(contents.rows, 'row')}`}${contents.extensions.length > 0 ? `. Needs ${contents.extensions.join(', ')}` : ''}`,
               ],
               backup.serverVersion !== null && ['Made from', `PostgreSQL ${backup.serverVersion}`],
               ['Kind of file', backupFormat(backup)],

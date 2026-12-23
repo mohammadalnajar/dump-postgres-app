@@ -57,24 +57,26 @@ export class SecretBox {
 export interface MasterKey {
   key: Buffer
   source: 'environment' | 'file'
-  created: boolean
 }
 
 /**
  * Finds the master key: from the environment when it is set there, otherwise
- * from data/secret.key, which is created on the first start.
+ * from data/secret.key, which is created on the first start and never again.
  */
-export function loadMasterKey(dataDir: string, fromEnv: string | undefined): MasterKey {
-  if (fromEnv) return { key: parseKey(fromEnv), source: 'environment', created: false }
+export function loadMasterKey(dataDir: string, fromEnv: string | undefined, isNew: boolean): MasterKey {
+  if (fromEnv) return { key: parseKey(fromEnv), source: 'environment' }
   const path = join(dataDir, 'secret.key')
-  if (existsSync(path)) {
-    return { key: parseKey(readFileSync(path, 'utf8')), source: 'file', created: false }
-  }
+  if (existsSync(path)) return { key: parseKey(readFileSync(path, 'utf8')), source: 'file' }
+  if (!isNew) throw new Error(`data/secret.key is gone. Put it back from your copy. ${WITHOUT_KEY}`)
   const key = randomBytes(32)
   writeFileSync(path, `${key.toString('hex')}\n`, { mode: 0o600, flag: 'wx' })
   chmodSync(path, 0o600)
-  return { key, source: 'file', created: true }
+  return { key, source: 'file' }
 }
+
+/** What to do when nobody has the key any more. */
+export const WITHOUT_KEY =
+  'Without a copy, move the data folder away and start again with an empty one: the app finds your backup files again, and you add the databases once more.'
 
 function parseKey(text: string): Buffer {
   const value = text.trim()

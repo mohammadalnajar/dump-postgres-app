@@ -1,13 +1,25 @@
+import { SSL_LABELS, type SslMode } from '../../shared/options.ts'
 import type { RunError } from '../../shared/types.ts'
 import { AppError, errorMessage } from '../lib/errors.ts'
+import { inContainer } from '../lib/system.ts'
+import type { PgTarget } from './connection.ts'
 import { PgProcessError } from './process.ts'
 
 export interface ErrorContext {
   host?: string
   port?: number
   username?: string
+  sslMode?: SslMode
   inContainer: boolean
 }
+
+export const contextOf = ({ host, port, username, sslMode }: PgTarget): ErrorContext => ({
+  host,
+  port,
+  username,
+  sslMode,
+  inContainer,
+})
 
 export interface Explained extends RunError {
   /** Whether trying again later could help. */
@@ -30,6 +42,14 @@ const place = (context: ErrorContext) =>
 const LOCALHOST_HINT =
   'This app runs in a container, where “localhost” means the container itself. Use host.docker.internal for a database on the same machine, or the container name for one in another container.'
 
+/** The line for pg_hba.conf that lets this user in from this address. */
+function accessRule(address: string, username: string, context: ErrorContext): string {
+  // Docker gives a container another address each time it is made, so its whole network has to get in.
+  const isDocker = context.inContainer && /^172\.(1[6-9]|2\d|3[01])\./.test(address)
+  const range = isDocker ? '172.16.0.0/12' : `${address}/${address.includes(':') ? 128 : 32}`
+  return `host all ${/^\w+$/.test(username) ? username : `"${username}"`} ${range} scram-sha-256`
+}
+
 /** What PostgreSQL says, and what a person can do about it. The first match wins. */
 const RULES: Rule[] = [
   {
@@ -50,12 +70,15 @@ const RULES: Rule[] = [
   },
   {
     code: 'refused',
-    test: /Connection refused/,
+    test: /(?:\((172\.[\d.]+)\), port \d+ failed: )?Connection refused/,
     message: (_, context) => `Nothing accepts connections at ${place(context)}.`,
-    hint: (_, context) =>
-      context.inContainer && isLocal(context.host)
-        ? LOCALHOST_HINT
-        : 'Check the host and port, and that PostgreSQL is running and listens on that address (listen_addresses).',
+    hint: (found, context) => {
+      if (context.inContainer && isLocal(context.host)) return LOCALHOST_HINT
+      if (context.host === 'host.docker.internal') {
+        return `Check the port, and that PostgreSQL is running on this machine. On Linux it only listens to programs outside Docker at first: put listen_addresses = 'localhost,${found[1] ?? '172.17.0.1'}' in postgresql.conf and restart it.`
+      }
+      return 'Check the host and port, and that PostgreSQL is running and listens on that address (listen_addresses).'
+    },
   },
   {
     code: 'timeout',
@@ -65,18 +88,15 @@ const RULES: Rule[] = [
       'A firewall usually causes this. Allow the address of this server in your database’s network settings.',
   },
   {
-    code: 'tls-required',
-    test: /no pg_hba\.conf entry for .*(no encryption|SSL off)/,
-    message: () => 'The server only accepts encrypted connections.',
-    hint: () =>
-      'Set encryption to “Required” in the connection settings. If it already is, the server does not allow this address or user.',
-    retry: false,
-  },
-  {
     code: 'not-allowed',
     test: /no pg_hba\.conf entry for host "([^"]*)", user "([^"]*)", database "([^"]*)"/,
     message: (found) => `The server does not let “${found[2]}” connect to “${found[3]}” from ${found[1]}.`,
-    hint: (found) => `Add a line for ${found[1]} to pg_hba.conf on the database server and reload it.`,
+    hint: ([, address = '', username = ''], context) => {
+      const advice = `add this line to pg_hba.conf on the database server and reload it: ${accessRule(address, username, context)}`
+      return context.sslMode === 'disable'
+        ? `It may only accept encrypted connections, so allow those in the connection settings. If that does not help, ${advice}`
+        : `To allow it, ${advice}`
+    },
     retry: false,
   },
   {
@@ -181,7 +201,7 @@ const RULES: Rule[] = [
     test: /server does not support SSL/,
     message: () => 'Encryption is required, but this server does not offer it.',
     hint: () =>
-      'Turn on SSL on the database server, or set encryption to “Automatic” if the network is private.',
+      `Turn on SSL on the database server. If the network between them is private, you can also choose “${SSL_LABELS.prefer}” in the connection settings.`,
     retry: false,
   },
   {
@@ -189,7 +209,7 @@ const RULES: Rule[] = [
     test: /certificate verify failed|does not match host name|root certificate file .* does not exist|self-signed certificate/,
     message: () => 'The certificate of the server could not be verified.',
     hint: () =>
-      'Paste the CA certificate of your provider in the connection settings, or use “Required” to encrypt without checking who is on the other side.',
+      `Paste the CA certificate of your provider in the connection settings. Or choose “${SSL_LABELS.require}” there, which does not check who is on the other side.`,
     retry: false,
   },
   {

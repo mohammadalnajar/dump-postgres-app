@@ -18,10 +18,9 @@ import { toRun } from '../data/runs.ts'
 import { busyBackups, deleteBackup } from '../jobs/clean-up.ts'
 import { markImportRead } from '../legacy/import.ts'
 import { AppError } from '../lib/errors.ts'
-import { inContainer } from '../lib/system.ts'
 import { buildOverview, listDatabases, toDatabase, toSchedule } from '../overview.ts'
 import { type PgTarget, pgEnv } from '../pg/connection.ts'
-import { explain } from '../pg/errors.ts'
+import { contextOf, explain } from '../pg/errors.ts'
 import { inspect } from '../pg/probe.ts'
 import { sendBackup } from './download.ts'
 import {
@@ -64,12 +63,7 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
     try {
       return await inspect(toolbox, pgEnv(target, config.dataDir), target.username, c.req.raw.signal)
     } catch (error) {
-      const { code, message, hint } = explain(error, {
-        host: target.host,
-        port: target.port,
-        username: target.username,
-        inContainer,
-      })
+      const { code, message, hint } = explain(error, contextOf(target))
       throw new AppError(422, code, message, { hint, cause: error })
     }
   }

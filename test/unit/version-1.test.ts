@@ -59,3 +59,15 @@ test('a clean-up that would have deleted everything now keeps everything', () =>
   assert.equal(rules({ enabled: true, method: 'days', retentionDays: 7, retentionCount: 3 }).keepLast, 0)
   assert.equal(rules({ enabled: true, method: 'count', retentionDays: 7, retentionCount: 3 }).keepLast, 3)
 })
+
+test('the rule for all files of version 1 counts for jobs without a rule of their own', () => {
+  const rules = (cleanup?: LegacyJob['config']['cleanup']) => {
+    const { keepDays, keepLast } = retentionFor(job({ cleanup }), 14)
+    return [keepDays, keepLast]
+  }
+  assert.deepEqual(rules(), [14, 0])
+  assert.deepEqual(rules({ enabled: false, method: 'days', retentionDays: 30 }), [14, 0])
+  assert.deepEqual(rules({ enabled: true, method: 'count', retentionCount: 0 }), [14, 0])
+  assert.deepEqual(rules({ enabled: true, method: 'days', retentionDays: 30 }), [30, 0])
+  assert.deepEqual(rules({ enabled: true, method: 'count', retentionCount: 5 }), [0, 5])
+})

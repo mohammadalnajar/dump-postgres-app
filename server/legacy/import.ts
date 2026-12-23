@@ -64,6 +64,11 @@ export function importVersion1(services: Services): ImportReport | null {
   const jobs = readJobs(file, notes)
   const report = services.db.tx(() => {
     const made = jobs.map((entry) => importJob(services, entry, notes)).filter((entry) => entry !== null)
+    if (config.legacyCleanDays > 0) {
+      notes.push(
+        `AUTO_CLEAN_DAYS is not used any more. Schedules without a rule of their own now keep the last ${plural(config.legacyCleanDays, 'day')}. Backups that you make by hand stay until you delete them.`,
+      )
+    }
     const owner = ownerFinder(made)
     const files = findNewFiles(services.backups, databases.list(), owner)
     const result: ImportReport = {
@@ -140,7 +145,7 @@ function importJob(services: Services, entry: LegacyJob, notes: string[]): Impor
     timezone: config.timezone,
     enabled: entry.enabled,
     options: optionsFor(entry, notes),
-    retention: retentionFor(entry),
+    retention: retentionFor(entry, config.legacyCleanDays),
     testRestore: toolbox.sandbox !== undefined,
     offsite: false,
     heartbeatUrl: null,
@@ -172,7 +177,7 @@ function databaseFor(services: Services, entry: LegacyJob, notes: string[]): Dat
   const password = readPassword(entry, config.legacyKey)
   if (password === undefined) {
     notes.push(
-      `The password for “${dbname}” could not be read, because CRON_ENCRYPTION_KEY is missing or is not the key of version 1. Enter it again under Databases.`,
+      `The password for “${dbname}” could not be read, because CRON_ENCRYPTION_KEY is missing or is not the key of version 1. Open the database, choose “Change” and enter it again.`,
     )
   }
   return databases.create({
@@ -246,13 +251,14 @@ export function optionsFor(entry: LegacyJob, notes: string[]): DumpOptions {
 
 const isExact = (name: string) => !/[*?|[\](){}+.^$"]/.test(name)
 
-export function retentionFor(entry: LegacyJob): RetentionPolicy {
+/** AUTO_CLEAN_DAYS counted for every file. It still does for jobs without a rule of their own. */
+export function retentionFor(entry: LegacyJob, autoCleanDays = 0): RetentionPolicy {
   const { cleanup } = entry.config
-  if (!cleanup?.enabled) return KEEP_EVERYTHING
-  const days = cleanup.method === 'count' ? 0 : (cleanup.retentionDays ?? 0)
-  const count = cleanup.method === 'days' ? 0 : (cleanup.retentionCount ?? 0)
   // A rule that was set to zero would keep nothing; here that means "no rule".
-  return { ...KEEP_EVERYTHING, keepDays: Math.min(days, 36_500), keepLast: Math.min(count, 10_000) }
+  const days = cleanup?.enabled && cleanup.method !== 'count' ? (cleanup.retentionDays ?? 0) : 0
+  const count = cleanup?.enabled && cleanup.method !== 'days' ? (cleanup.retentionCount ?? 0) : 0
+  const keepDays = days + count > 0 ? days : autoCleanDays
+  return { ...KEEP_EVERYTHING, keepDays: Math.min(keepDays, 36_500), keepLast: Math.min(count, 10_000) }
 }
 
 /** The way version 1 turned names into file names. */

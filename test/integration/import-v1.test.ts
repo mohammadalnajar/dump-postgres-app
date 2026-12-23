@@ -147,7 +147,7 @@ test('without the old key everything but the passwords is taken over', async () 
   const app = await startTestApp({
     dir,
     toolbox: new Toolbox([]),
-    env: { CRON_ENCRYPTION_KEY: 'f'.repeat(64) },
+    env: { CRON_ENCRYPTION_KEY: 'f'.repeat(64), AUTO_CLEAN_DAYS: '14' },
   })
   try {
     const client = await app.signedIn()
@@ -157,8 +157,20 @@ test('without the old key everything but the passwords is taken over', async () 
     const { notes } = (await client.get('/api/overview')).body.imported as ImportReport
     assert.match(
       notes.join('\n'),
-      /The password for “app” could not be read.* Enter it again under Databases/,
+      /The password for “app” could not be read.* choose “Change” and enter it again/,
     )
+    // The rule for all files is now a rule of every schedule that has none.
+    assert.match(notes.join('\n'), /AUTO_CLEAN_DAYS .* keep the last 14 days/)
+    const rules = (await client.get<Schedule[]>('/api/schedules')).body.map((schedule) => [
+      schedule.name,
+      schedule.retention.keepDays,
+    ])
+    assert.deepEqual(rules.toSorted(), [
+      ['nightly', 14],
+      ['nightly', 7],
+      ['odd one', 14],
+      ['weekly', 14],
+    ])
   } finally {
     await app.stop()
   }
