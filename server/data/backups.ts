@@ -1,0 +1,258 @@
+import { mkdirSync } from 'node:fs'
+import { rm, statfs, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import type { DumpOptions } from '../../shared/schemas.ts'
+import type { Backup, BackupContents, Page, Verification, VerificationDetail } from '../../shared/types.ts'
+import type { Db } from '../db/index.ts'
+import { notFound } from '../lib/errors.ts'
+import type { ArchiveSource } from '../pg/archive.ts'
+
+export interface BackupRow {
+  id: string
+  database_id: string | null
+  database_name: string
+  schedule_id: string | null
+  schedule_name: string | null
+  run_id: string | null
+  origin: Backup['origin']
+  /** Relative to the backup folder. */
+  path: string
+  local: number
+  format: Backup['format']
+  compression: string
+  encrypted: number
+  size_bytes: number
+  sha256: string | null
+  server_version: string | null
+  tool_version: string | null
+  encoding: string | null
+  contents: string | null
+  pinned: number
+  note: string | null
+  verification: Verification
+  verification_detail: string | null
+  verified_at: number | null
+  offsite_key: string | null
+  offsite_at: number | null
+  created_at: number
+}
+
+export interface BackupFilter {
+  databaseId?: string
+  /** Matches the file name, the database or the note. */
+  search?: string
+  before?: number
+  limit: number
+}
+
+/** The record of every backup file, and the only code that turns a record into a path on disk. */
+export class Backups {
+  readonly #db: Db
+  readonly dir: string
+
+  constructor(db: Db, dir: string) {
+    this.#db = db
+    this.dir = resolve(dir)
+  }
+
+  insert(row: BackupRow): void {
+    this.#db.insert('backups', { ...row })
+  }
+
+  update(id: string, changes: Partial<Omit<BackupRow, 'id'>>): void {
+    this.#db.update('backups', id, changes)
+  }
+
+  find(id: string): BackupRow | undefined {
+    return this.#db.get<BackupRow>('SELECT * FROM backups WHERE id = ?', id)
+  }
+
+  require(id: string): BackupRow {
+    const row = this.find(id)
+    if (!row) throw notFound('This backup')
+    return row
+  }
+
+  list(filter: BackupFilter): Page<Backup> {
+    const where = ['created_at < ?']
+    const params: (string | number)[] = [filter.before ?? Number.MAX_SAFE_INTEGER]
+    if (filter.databaseId) {
+      where.push('database_id = ?')
+      params.push(filter.databaseId)
+    }
+    if (filter.search) {
+      const pattern = `%${filter.search.replace(/[\\%_]/g, '\\$&')}%`
+      where.push("(path LIKE ? ESCAPE '\\' OR database_name LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\')")
+      params.push(pattern, pattern, pattern)
+    }
+    const rows = this.#db.all<BackupRow>(
+      `SELECT * FROM backups WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ?`,
+      ...params,
+      filter.limit + 1,
+    )
+    const page = rows.slice(0, filter.limit)
+    return {
+      items: page.map(toBackup),
+      next: rows.length > filter.limit ? String(page.at(-1)!.created_at) : null,
+    }
+  }
+
+  forSchedule(scheduleId: string): BackupRow[] {
+    return this.#db.all('SELECT * FROM backups WHERE schedule_id = ? ORDER BY created_at DESC', scheduleId)
+  }
+
+  forDatabase(databaseId: string): BackupRow[] {
+    return this.#db.all('SELECT * FROM backups WHERE database_id = ? ORDER BY created_at DESC', databaseId)
+  }
+
+  newest(databaseId: string): BackupRow | undefined {
+    return this.#db.get('SELECT * FROM backups WHERE database_id = ? ORDER BY created_at DESC LIMIT 1', databaseId)
+  }
+
+  knownPaths(): Set<string> {
+    return new Set(this.#db.all<{ path: string }>('SELECT path FROM backups').map((row) => row.path))
+  }
+
+  totals(databaseId?: string): { count: number; bytes: number } {
+    const where = databaseId ? 'WHERE database_id = ? AND local = 1' : 'WHERE local = 1'
+    return this.#db.get<{ count: number; bytes: number }>(
+      `SELECT count(*) AS count, coalesce(sum(size_bytes), 0) AS bytes FROM backups ${where}`,
+      ...(databaseId ? [databaseId] : []),
+    )!
+  }
+
+  /** Sizes of the last good backups of a schedule, to notice one that is suddenly much smaller. */
+  recentSizes(scheduleId: string, limit = 5): number[] {
+    return this.#db
+      .all<{ size_bytes: number }>(
+        `SELECT size_bytes FROM backups WHERE schedule_id = ? AND verification <> 'failed'
+         ORDER BY created_at DESC LIMIT ?`,
+        scheduleId,
+        limit,
+      )
+      .map((row) => row.size_bytes)
+  }
+
+  // ── Files ────────────────────────────────────────────────────────────────
+
+  /** The full path of a backup. Refuses anything that would end up outside the backup folder. */
+  file(row: Pick<BackupRow, 'path'>): string {
+    const path = resolve(this.dir, row.path)
+    if (!path.startsWith(this.dir + sep)) throw new Error(`Refusing a path outside the backup folder: ${row.path}`)
+    return path
+  }
+
+  /** A new, unused place for a backup: shop/shop_20261223-030000Z.dump */
+  newPath(databaseName: string, extension: string, at: number): string {
+    const slug = slugify(databaseName)
+    mkdirSync(join(this.dir, slug), { recursive: true, mode: 0o750 })
+    const stamp = new Date(at).toISOString().slice(0, 19).replaceAll('-', '').replaceAll(':', '').replace('T', '-')
+    const known = this.knownPaths()
+    for (let copy = 1; ; copy++) {
+      const path = `${slug}/${slug}_${stamp}Z${copy === 1 ? '' : `-${copy}`}${extension}`
+      if (!known.has(path)) return path
+    }
+  }
+
+  relative(path: string): string {
+    return relative(this.dir, path).split(sep).join('/')
+  }
+
+  source(row: BackupRow, identity: string | null, path = this.file(row)): ArchiveSource {
+    return {
+      path,
+      format: row.format,
+      compression: row.compression,
+      encrypted: row.encrypted === 1,
+      identity,
+    }
+  }
+
+  async deleteFile(row: BackupRow): Promise<void> {
+    const path = this.file(row)
+    await rm(path, { force: true })
+    await rm(manifestPath(path), { force: true })
+  }
+
+  /**
+   * A small JSON file next to each backup that says what it is. If the app's
+   * own database is ever lost, the folder can still be read by people, and the
+   * app finds its backups again.
+   */
+  async writeManifest(row: BackupRow, origin: { host: string; port: number; dbname: string }): Promise<void> {
+    const manifest = {
+      about: 'Describes the backup file next to it. Restore with pg_restore (.dump) or psql (.sql).',
+      id: row.id,
+      createdAt: new Date(row.created_at).toISOString(),
+      database: { name: row.database_name, ...origin },
+      schedule: row.schedule_name,
+      format: row.format,
+      compression: row.compression,
+      encrypted: row.encrypted === 1,
+      sizeBytes: row.size_bytes,
+      sha256: row.sha256,
+      serverVersion: row.server_version,
+      toolVersion: row.tool_version,
+      encoding: row.encoding,
+      contents: row.contents ? JSON.parse(row.contents) : null,
+    }
+    await writeFile(manifestPath(this.file(row)), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 })
+  }
+
+  async disk(): Promise<{ free: number; total: number } | null> {
+    try {
+      const stats = await statfs(this.dir)
+      return { free: stats.bavail * stats.bsize, total: stats.blocks * stats.bsize }
+    } catch {
+      return null
+    }
+  }
+}
+
+export const manifestPath = (path: string): string => join(dirname(path), `${basename(path)}.json`)
+
+export function slugify(name: string): string {
+  const slug = name
+    .normalize('NFKD')
+    .replace(/[^\w.-]+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .toLowerCase()
+    .slice(0, 60)
+  return slug || 'database'
+}
+
+export function contentsOf(tables: number, extensions: string[], options?: DumpOptions): string {
+  return JSON.stringify({ tables, extensions, options } satisfies BackupContents)
+}
+
+export function toBackup(row: BackupRow): Backup {
+  return {
+    id: row.id,
+    databaseId: row.database_id,
+    databaseName: row.database_name,
+    scheduleId: row.schedule_id,
+    scheduleName: row.schedule_name,
+    runId: row.run_id,
+    origin: row.origin,
+    filename: basename(row.path),
+    path: row.path,
+    local: row.local === 1,
+    format: row.format,
+    compression: row.compression,
+    encrypted: row.encrypted === 1,
+    sizeBytes: row.size_bytes,
+    sha256: row.sha256,
+    serverVersion: row.server_version,
+    toolVersion: row.tool_version,
+    contents: row.contents ? (JSON.parse(row.contents) as BackupContents) : null,
+    pinned: row.pinned === 1,
+    note: row.note,
+    verification: row.verification,
+    verificationDetail: row.verification_detail
+      ? (JSON.parse(row.verification_detail) as VerificationDetail)
+      : null,
+    verifiedAt: row.verified_at,
+    offsiteAt: row.offsite_at,
+    createdAt: row.created_at,
+  }
+}
