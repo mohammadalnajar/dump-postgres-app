@@ -30,7 +30,23 @@ cd dump-postgres-app
 make up
 ```
 
-Without `make`, use `docker compose up -d --build`, and then `docker logs dump_postgres_app`.
+Without `make`, use these:
+
+```bash
+docker compose build
+```
+
+```bash
+sh scripts/folders.sh
+```
+
+```bash
+docker compose up -d --wait
+```
+
+```bash
+docker logs dump_postgres_app
+```
 
 The first time takes a few minutes. Then you see a link such as `http://localhost:8080/setup?code=…`. Open it, create your account and add your first database. The code makes sure that nobody else can claim a new installation.
 
@@ -158,6 +174,14 @@ Two folders hold everything:
 
 - `backups` has the backup files.
 - `data` has your account, the settings and `secret.key`, which opens the saved passwords. If you ever lose that key, move the folder away and start with an empty one. The app finds the files in `backups` again.
+
+On a Mac, these are two Docker volumes instead, because a container often cannot write in a folder of a Mac. `make up` puts that choice in `.env`. This copies all of your backups to a normal folder:
+
+```bash
+docker cp dump_postgres_app:/app/backups ./copy-of-backups
+```
+
+To keep the backups on another disk, set `APP_BACKUPS=/path/to/folder` in `.env`. The folder has to belong to user 1001.
 
 ## How it protects you
 

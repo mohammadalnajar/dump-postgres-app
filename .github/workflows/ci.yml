@@ -57,6 +57,23 @@ jobs:
           path: test-results
           retention-days: 7
 
+  first-start:
+    name: A first start by a new user
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The usual user here has number 1001, just like the app, and that would hide a problem with the folders.
+      - run: |
+          sudo useradd --create-home --groups docker newcomer
+          sudo cp -r . /home/newcomer/app
+          sudo chown -R newcomer: /home/newcomer/app
+      # 0 is how Docker builds on a machine without its buildx plugin.
+      - run: sudo -u newcomer env DOCKER_BUILDKIT=0 make -C /home/newcomer/app up health
+
   image:
     name: The image with PostgreSQL 14 to 19 (${{ matrix.name }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork

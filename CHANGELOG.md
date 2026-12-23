@@ -2,13 +2,26 @@
 
 What changed in each version. The numbers follow [Semantic Versioning](https://semver.org).
 
+## [2.0.1] - 2026-12-23
+
+### Added
+
+- `APP_DATA` and `APP_BACKUPS` in `.env` say where the app keeps its files: another folder, or a Docker volume.
+
+### Fixed
+
+- `make up` stopped with "failed to parse platform" when Docker does not have its buildx plugin.
+- In a new copy of the project, the app could not write in its folders and did not start, unless you were root or user 1001. Now `make up` arranges that. On a Mac it uses Docker volumes.
+- `make deploy-prod` did not work with Compose 2.24.
+- When the app does not start, `make up` shows why.
+
 ## [2.0.0] - 2026-12-23
 
 Written again from scratch. Version 2 takes over the databases, schedules, passwords and backup files of version 1 at its first start. The README says how, under "Coming from version 1".
 
 ### Security
 
-- **Removed a malicious program from this repository.** Since the commit of 24 January 2026 (`b439de8`), a hidden task in `.vscode/tasks.json` ran `public/fonts/fa-solid-400.woff2` as soon as someone opened this folder in VS Code. That file is not a font but a program that downloads and runs other programs. If you opened a copy of this project in VS Code since then, check that computer, and replace the passwords, tokens and keys on it. The app itself never used the file.
+- **Removed a malicious program from this repository.** It was here from 14 to 25 June 2026, and again from 12 August 2026 until this version. A hidden task in `.vscode/tasks.json` ran `public/fonts/fa-solid-400.woff2` as soon as someone opened this folder in VS Code. That file is not a font but a program that downloads and runs other programs. If you got a copy of this project in one of those periods and opened it in VS Code, check that computer, and replace the passwords, tokens and keys on it. The app itself never used the file. The commit that brought it (`b439de8`) says 24 January, because it replaced an older commit and kept its date.
 - A database name or an extra `pg_dump` argument could overwrite files and run programs on the server.
 - The list of scheduled jobs showed the database passwords to every signed-in browser.
 - Other websites could make changes in the name of a visitor who was signed in.

@@ -1,7 +1,8 @@
 # Short names for the usual commands. "make" shows them.
 
 APP  := dump_postgres_app
-PROD := docker compose -f docker-compose.yml -f docker-compose.prod.yml
+PROD_FILES := docker-compose.yml:docker-compose.prod.yml
+PROD := COMPOSE_FILE=$(PROD_FILES) docker compose
 
 .DEFAULT_GOAL := help
 .PHONY: help up down logs status ps health reset-password dev check test test-image validate update \
@@ -11,8 +12,10 @@ help: ## Show this list
 	@awk 'BEGIN { FS = ":.*## " } /^##@/ { printf "\n%s\n", substr($$0, 5) } /^[a-z-]+:.*## / { printf "  make %-16s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 ##@ On this machine
-up: folders ## Build and start the app at http://localhost:8080
-	docker compose up -d --build --wait
+up: ## Build and start the app at http://localhost:8080
+	docker compose build
+	@scripts/folders.sh
+	docker compose up -d --wait || { docker logs --tail 40 $(APP); exit 1; }
 	@$(MAKE) --no-print-directory first-account
 
 down: ## Stop it
@@ -21,8 +24,9 @@ down: ## Stop it
 ##@ On a server with a reverse proxy
 deploy-prod: setup-networks redeploy-prod ## First time: create the networks, build and start
 
-redeploy-prod: validate folders ## After an update: build first, then swap, then wait until it answers
+redeploy-prod: validate ## After an update: build first, then swap, then wait until it answers
 	$(PROD) build
+	@COMPOSE_FILE=$(PROD_FILES) scripts/folders.sh
 	$(PROD) up -d --wait || { docker logs --tail 40 $(APP); exit 1; }
 	@$(MAKE) --no-print-directory first-account status
 
@@ -34,7 +38,8 @@ prod: build-prod up-prod ## Build and start, without any checks
 build-prod: ## Only build the image
 	$(PROD) build
 
-up-prod: folders ## Only start
+up-prod: ## Only start
+	@COMPOSE_FILE=$(PROD_FILES) scripts/folders.sh
 	$(PROD) up -d
 
 down-prod: ## Stop
@@ -85,12 +90,8 @@ validate: ## Check the settings before a deployment
 	@$(PROD) config --quiet
 	@echo "The settings are valid."
 
-# Not in the list above: steps of other commands.
-.PHONY: folders first-account
-
-# Docker would create missing folders as root, and then the app cannot write in them.
-folders:
-	@mkdir -p data backups
+# Not in the list above: a step of other commands.
+.PHONY: first-account
 
 first-account:
 	@docker logs $(APP) 2>&1 | grep -F 'to create your account' | tail -1 || true

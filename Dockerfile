@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
+# Docker without its buildx plugin has to understand this too: no $BUILDPLATFORM, no RUN --mount,
+# and nothing that deletes the folder of a VOLUME.
 
 # ── The web pages ────────────────────────────────────────────────────────────
-FROM --platform=$BUILDPLATFORM node:26-alpine AS web
+FROM node:26-alpine AS web
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci
@@ -11,7 +13,7 @@ COPY web web
 RUN npm run build
 
 # ── The packages the server needs. All of them are plain JavaScript. ─────────
-FROM --platform=$BUILDPLATFORM node:26-alpine AS packages
+FROM node:26-alpine AS packages
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev
@@ -29,7 +31,7 @@ FROM postgres:19-alpine AS system
 # Leave out what is never used here, above all the JIT compiler of 190 MB.
 RUN rm -rf /usr/lib/libLLVM* /usr/local/lib/postgresql/llvmjit* /usr/local/lib/postgresql/bitcode \
       /usr/local/lib/postgresql/pgxs /usr/local/lib/*.a /usr/local/include /usr/local/share/man /usr/local/share/doc \
-      /usr/local/bin/docker-* /usr/local/bin/gosu /docker-entrypoint-initdb.d /var/lib/postgresql \
+      /usr/local/bin/docker-* /usr/local/bin/gosu /docker-entrypoint-initdb.d \
     && cd /usr/local/bin && ls | grep -vxE 'initdb|postgres|pg_dump|pg_restore|psql' | xargs rm
 COPY --from=node /usr/local/bin/node /usr/local/bin/
 COPY --from=node /usr/lib/libatomic.so.1 /usr/lib/

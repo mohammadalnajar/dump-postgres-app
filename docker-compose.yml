@@ -13,14 +13,15 @@ services:
         required: false
     environment:
       # These two are about the inside of the container. APP_PORT in .env is the port on this machine.
+      # The quotes matter: Compose 2.24 damages a bare number when it combines two files.
       HOST: 0.0.0.0
-      PORT: 8080
+      PORT: '8080'
     ports:
       # Only this machine can open it. APP_BIND=0.0.0.0 opens it to the whole network.
       - '${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080'
     volumes:
-      - ./data:/app/data
-      - ./backups:/app/backups
+      - ${APP_DATA:-./data}:/app/data
+      - ${APP_BACKUPS:-./backups}:/app/backups
       - sandbox:/sandbox
     extra_hosts:
       # A database on this machine is called "host.docker.internal", on Linux too.
@@ -39,3 +40,9 @@ services:
 volumes:
   # The temporary databases of test restores. Nothing in it is worth keeping.
   sandbox:
+  # Only for APP_DATA and APP_BACKUPS in .env, which scripts/folders.sh sets on a Mac.
+  # They are "external", so that "docker compose down --volumes" does not delete your backups.
+  dump_postgres_data:
+    external: true
+  dump_postgres_backups:
+    external: true

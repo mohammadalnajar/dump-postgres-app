@@ -94,7 +94,7 @@ function makeWritable(dir: string): void {
   } catch {
     const user = `${process.getuid?.()}:${process.getgid?.()}`
     const advice = inContainer
-      ? `On your machine, make its user the owner: sudo chown -R ${user} data backups`
+      ? `On your machine, run scripts/folders.sh and start the app again. That is for new folders. When yours have files in them already: sudo chown -R ${user} data backups`
       : `Make its user the owner: sudo chown -R ${user} ${dir}`
     throw new Error(`The app may not write in ${dir}. ${advice}`)
   }

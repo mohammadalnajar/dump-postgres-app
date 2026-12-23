@@ -10,7 +10,7 @@ services:
   app:
     environment:
       # Believe one reverse proxy about the address of a visitor.
-      TRUST_PROXY: ${TRUST_PROXY:-1}
+      TRUST_PROXY: '${TRUST_PROXY:-1}'
     networks: [proxy, db_net]
 
 networks:
