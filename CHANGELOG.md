@@ -1,11 +1,56 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+What changed in each version. The numbers follow [Semantic Versioning](https://semver.org).
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [2.0.0] - 2026-12-23
 
-## [Unreleased]
+Written again from scratch. Version 2 takes over the databases, schedules, passwords and backup files of version 1 at its first start. The README says how, under "Coming from version 1".
+
+### Security
+
+- **Removed a malicious program from this repository.** Since the commit of 24 January 2026 (`b439de8`), a hidden task in `.vscode/tasks.json` ran `public/fonts/fa-solid-400.woff2` as soon as someone opened this folder in VS Code. That file is not a font but a program that downloads and runs other programs. If you opened a copy of this project in VS Code since then, check that computer, and replace the passwords, tokens and keys on it. The app itself never used the file.
+- A database name or an extra `pg_dump` argument could overwrite files and run programs on the server.
+- The list of scheduled jobs showed the database passwords to every signed-in browser.
+- Other websites could make changes in the name of a visitor who was signed in.
+- The limit on wrong passwords could be avoided with a made-up address.
+- `.env` was copied into the Docker image. If you gave an image of version 1 to someone else, replace every password and key that was in your `.env`.
+- The container now runs without any rights and with a read-only disk, and only this machine can open its port.
+
+### Added
+
+- Every backup is read back and restored as a test, in a temporary PostgreSQL server inside the app.
+- Restoring, into a new database or over an existing one, with a safety backup first.
+- Copies in S3 storage, and finding them again from a new server.
+- Encryption of backup files with a recovery key.
+- Messages by e-mail, Slack, Discord and webhook, and a call to an outside monitor.
+- A strip for every database that shows the last 30 days.
+- Progress while a backup runs, and a button to stop it.
+- Two-factor sign-in, a list of signed-in devices, and a record of important actions.
+- PostgreSQL 14 to 19, each with its own version of `pg_dump`.
+- Rules such as "one a day for a week, one a month for a year", and backups that are kept for good.
+
+### Changed
+
+- **The Navicat style is now "portable SQL", made by `pg_dump` itself.** The old one could change data: a phone number such as `0612345678` lost its first zero, `t` became `true`, and backslashes disappeared. Together with `COPY` it often could not be restored at all. Do not trust old files in this style before you have restored one as a test.
+- Backups go in a folder per database.
+- One connection per database, instead of one inside every job.
+- Tar files and folders are replaced by one compressed `.dump` file.
+- `AUTO_CLEAN_DAYS` is now a rule of every schedule that had no rule of its own.
+- One Docker image and two compose files. `make deploy-prod` still does what it did.
+
+### Fixed
+
+- Cleaning up after a job called `app` also deleted files of a job called `app_staging`.
+- Starting with a different encryption key hid all jobs, and the next change erased them.
+- A failed backup left an empty file in the list, as if it had worked.
+- Signing in did not work in production without HTTPS.
+- The app stopped completely when `pg_dump` was missing.
+
+### Removed
+
+- Extra `pg_dump` arguments. What they were used for is now in the form.
+- Basic authentication. There is always an account now.
+- The git hooks for commit dates and to-do lists, the helper scripts, and their `make` commands. `make` alone shows what there is.
 
 ## [1.1.0] - 2026-01-24
 
@@ -93,79 +138,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Backup file management (list, download, delete)
 - Manual backup execution
 - Environment-based configuration
-
----
-
-## Release Notes
-
-### v1.1.0 - Project Organization & Documentation
-This release focuses on improving project organization and documentation quality without changing functionality:
-
-**Key Improvements**:
-- 📁 Clean, professional project structure
-- 📚 Comprehensive documentation (900+ lines of new docs)
-- 🗑️ Removed 22 redundant/obsolete files
-- 💾 Freed ~176MB of storage
-- ✅ No breaking changes - all features work as before
-
-**For Existing Users**:
-- No configuration changes required
-- All existing backups and cron jobs remain intact
-- Application behavior unchanged
-- Update to latest version with `git pull`
-
-**For New Users**:
-- Start with [README.md](./README.md)
-- Check [docs/deployment/](./docs/deployment/) for production setup
-- Review [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for system understanding
-- See [docs/API.md](./docs/API.md) for endpoint reference
-
----
-
-## Migration Notes
-
-### From v1.0.0 to v1.1.0
-
-**No migration required!** This is a cleanup/documentation release.
-
-**Optional Actions**:
-1. Review new documentation structure in `docs/`
-2. Check [docs/deployment/ORACLE-VPS.md](./docs/deployment/ORACLE-VPS.md) for updated deployment guide
-3. Explore [docs/API.md](./docs/API.md) for programmatic access examples
-
-**Deprecated**:
-- None
-
-**Breaking Changes**:
-- None
-
----
-
-## Versioning Strategy
-
-We use [Semantic Versioning](https://semver.org/):
-- **MAJOR** version: Incompatible API changes
-- **MINOR** version: New functionality (backwards compatible)
-- **PATCH** version: Bug fixes (backwards compatible)
-
----
-
-## Links
-
-- [Repository](https://github.com/mohammadalnajar/dump-postgres-app)
-- [Issue Tracker](https://github.com/mohammadalnajar/dump-postgres-app/issues)
-- [Documentation](./docs/)
-- [Architecture Guide](./docs/ARCHITECTURE.md)
-- [API Reference](./docs/API.md)
-
----
-
-## Contributors
-
-Maintained by [@mohammadalnajar](https://github.com/mohammadalnajar)
-
----
-
-[Unreleased]: https://github.com/mohammadalnajar/dump-postgres-app/compare/v1.1.0...HEAD
-[1.1.0]: https://github.com/mohammadalnajar/dump-postgres-app/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/mohammadalnajar/dump-postgres-app/releases/tag/v1.0.0
