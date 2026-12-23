@@ -2,6 +2,19 @@
 
 What changed in each version. The numbers follow [Semantic Versioning](https://semver.org).
 
+## [2.0.1] - 2026-12-23
+
+### Added
+
+- `APP_DATA` and `APP_BACKUPS` in `.env` say where the app keeps its files: another folder, or a Docker volume.
+
+### Fixed
+
+- `make up` stopped with "failed to parse platform" when Docker does not have its buildx plugin.
+- In a new copy of the project, the app could not write in its folders and did not start, unless you were root or user 1001. Now `make up` arranges that. On a Mac it uses Docker volumes.
+- `make deploy-prod` did not work with Compose 2.24.
+- When the app does not start, `make up` shows why.
+
 ## [2.0.0] - 2026-12-23
 
 Written again from scratch. Version 2 takes over the databases, schedules, passwords and backup files of version 1 at its first start. The README says how, under "Coming from version 1".
