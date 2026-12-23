@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -166,9 +167,6 @@ test('a file that cannot be reached is not called damaged', async () => {
 
 test('a pg_restore that the system stops says nothing about the file', async () => {
   const backup = await makeBackup(await addDatabase('Stopped'))
-  const dir = join(app.dir, 'stopped')
-  mkdirSync(dir)
-  writeFileSync(join(dir, 'pg_restore'), '#!/bin/sh\nkill -9 $$\n', { mode: 0o755 })
   const source = {
     path: fileOf(backup),
     format: 'custom' as const,
@@ -176,8 +174,19 @@ test('a pg_restore that the system stops says nothing about the file', async () 
     encrypted: false,
     identity: null,
   }
-  const tools = { ...app.services.toolbox.newest, dir }
-  await assert.rejects(checkArchive(source, tools, null), { code: 'stopped' })
+  /** Kills it while it waits for the first part of the file, as the system does when memory runs out. */
+  let killed = false
+  const onProgress = () => {
+    if (killed) return
+    const list = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' }).stdout.split('\n')
+    const [pid] = list
+      .map((line) => line.trim().split(/\s+/))
+      .find(([, parent, program]) => Number(parent) === process.pid && program?.endsWith('pg_restore'))!
+    process.kill(Number(pid), 'SIGKILL')
+    killed = true
+  }
+  const { newest } = app.services.toolbox
+  await assert.rejects(checkArchive(source, newest, null, { onProgress }), { code: 'stopped' })
 })
 
 test('damage is recognised in every kind of file, wherever it is', async () => {
