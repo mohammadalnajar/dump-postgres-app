@@ -255,6 +255,7 @@ function ByHand({ backup }: { backup: Backup }) {
   const name = (backup.path.split('/').at(-1) ?? '').replace(/\.age$/, '')
   const file = /^[\w.-]+$/.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`
   const onlyRows = hasOnlyRows(backup.contents)
+  const from = backup.serverVersion?.split('.')[0]
   const target = `"postgres://user:password@host:5432/${onlyRows ? 'database' : 'new_database'}"`
   // The other tables in that database should not end up with half of the rows.
   const psql = onlyRows ? 'psql --set=ON_ERROR_STOP=1 --single-transaction' : 'psql'
@@ -269,7 +270,7 @@ function ByHand({ backup }: { backup: Backup }) {
       <p>
         {onlyRows
           ? 'This needs a database that has the same tables already. Run it'
-          : 'Create an empty database first, then run this'}{' '}
+          : `Create an empty database first${from ? `, on a server with PostgreSQL ${from} or newer. Then` : ', then'} run this`}{' '}
         with the PostgreSQL client tools
         {backup.toolVersion && ` of version ${backup.toolVersion.split('.')[0]} or newer`}:
       </p>

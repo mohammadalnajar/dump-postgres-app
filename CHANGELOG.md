@@ -2,6 +2,12 @@
 
 What changed in each version. The numbers follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+
+- The command to restore a backup by hand now says which version of PostgreSQL the server needs. An older server gives hundreds of errors.
+
 ## [2.0.1] - 2026-12-23
 
 ### Added
