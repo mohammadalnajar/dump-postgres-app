@@ -12,7 +12,7 @@ export LOGS
 if [ $# -eq 0 ]; then set -- 14 15 16 17 18 19; fi
 
 clean() {
-  docker ps -aq --filter "label=$NAME" | xargs -r docker rm -f > /dev/null
+  docker ps -aq --filter "label=$NAME" | xargs -r docker rm -fv > /dev/null
   docker network rm "$NAME" > /dev/null 2>&1 || true
 }
 trap 'clean; rm -rf "$LOGS"' EXIT
