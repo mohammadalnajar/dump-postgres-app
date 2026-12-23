@@ -25,20 +25,20 @@ export async function cleanUp(
   now = Date.now(),
 ): Promise<CleanUpResult> {
   const { backups, config, settings } = services
-  const all = backups.forSchedule(scheduleId)
+  const mirror = settings.get('offsite').mirrorDeletes
+  // A copy that only exists off-site is left alone, unless those have to go as well. That also
+  // catches up on copies that could not be deleted earlier because the storage did not answer.
+  const all = backups.forSchedule(scheduleId).filter((row) => row.local === 1 || (mirror && row.offsite_key))
   const busy = busyBackups(services)
   const expired = new Set<string>()
   for (const group of [
     all.filter((row) => row.verification !== 'failed'),
     all.filter((row) => row.verification === 'failed'),
   ]) {
-    const items = group
-      .filter((row) => row.local === 1)
-      .map((row) => ({ id: row.id, createdAt: row.created_at, pinned: row.pinned === 1 }))
+    const items = group.map((row) => ({ id: row.id, createdAt: row.created_at, pinned: row.pinned === 1 }))
     for (const id of selectExpired(items, policy, config.timezone, now)) expired.add(id)
   }
 
-  const mirror = settings.get('offsite').mirrorDeletes
   const result: CleanUpResult = { deleted: 0, bytes: 0, problems: [] }
   for (const row of all) {
     if (!expired.has(row.id) || busy.has(row.id)) continue

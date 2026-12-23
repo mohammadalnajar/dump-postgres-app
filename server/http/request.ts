@@ -81,12 +81,11 @@ export function param(c: Ctx, name: string): string {
 }
 
 /** ?limit= and ?before= for lists that load more on demand. */
-export function paging(c: Ctx, fallback = 50): { limit: number; before?: number } {
+export function paging(c: Ctx, fallback = 50): { limit: number; before?: string } {
   const limit = Number(c.req.query('limit') ?? fallback)
-  const before = Number(c.req.query('before') || Number.NaN)
   return {
     limit: Number.isInteger(limit) ? Math.min(200, Math.max(1, limit)) : fallback,
-    before: Number.isFinite(before) ? before : undefined,
+    before: c.req.query('before') || undefined,
   }
 }
 

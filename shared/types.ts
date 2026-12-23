@@ -171,6 +171,16 @@ export interface Overview {
   }
   /** Problems found on the server itself, in plain sentences. */
   problems: string[]
+  /** What was taken over from version 1, until someone has read it. */
+  imported: ImportReport | null
+}
+
+export interface ImportReport {
+  databases: number
+  schedules: number
+  backups: number
+  /** What could not be taken over exactly, in sentences for people. */
+  notes: string[]
 }
 
 export interface TableInfo {

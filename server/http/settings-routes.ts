@@ -148,7 +148,7 @@ export function settingsRoutes({ services }: Deps): Hono<AppEnv> {
 
   routes.get('/audit', (c) => {
     const { before, limit } = paging(c)
-    return c.json(audit.list(before ?? null, limit))
+    return c.json(audit.list(Number(before) || null, limit))
   })
 
   return routes

@@ -15,6 +15,7 @@ import {
 import { type BackupRow, toBackup } from '../data/backups.ts'
 import { toRun, toRunDetail } from '../data/runs.ts'
 import { busyBackups, deleteBackup } from '../jobs/clean-up.ts'
+import { markImportRead } from '../legacy/import.ts'
 import { AppError } from '../lib/errors.ts'
 import { inContainer } from '../lib/system.ts'
 import { buildOverview, listDatabases, toDatabase, toSchedule } from '../overview.ts'
@@ -44,6 +45,11 @@ export function dataRoutes({ services, runner }: Deps): Hono<AppEnv> {
   routes.get('/overview', async (c) =>
     c.json(await buildOverview(services, c.get('user').totp_secret !== null)),
   )
+
+  routes.delete('/overview/imported', (c) => {
+    markImportRead(services)
+    return c.json({ ok: true })
+  })
 
   // ── Databases ────────────────────────────────────────────────────────────
 

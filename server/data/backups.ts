@@ -4,6 +4,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { DumpOptions } from '../../shared/schemas.ts'
 import type { Backup, BackupContents, Page, Verification, VerificationDetail } from '../../shared/types.ts'
 import type { Db } from '../db/index.ts'
+import { parseCursor, toPage } from '../db/page.ts'
 import { notFound } from '../lib/errors.ts'
 import type { ArchiveSource } from '../pg/archive.ts'
 
@@ -41,7 +42,7 @@ export interface BackupFilter {
   databaseId?: string
   /** Matches the file name, the database or the note. */
   search?: string
-  before?: number
+  before?: string
   limit: number
 }
 
@@ -74,8 +75,8 @@ export class Backups {
   }
 
   list(filter: BackupFilter): Page<Backup> {
-    const where = ['created_at < ?']
-    const params: (string | number)[] = [filter.before ?? Number.MAX_SAFE_INTEGER]
+    const where = ['(created_at, id) < (?, ?)']
+    const params: (string | number)[] = parseCursor(filter.before)
     if (filter.databaseId) {
       where.push('database_id = ?')
       params.push(filter.databaseId)
@@ -86,15 +87,11 @@ export class Backups {
       params.push(pattern, pattern, pattern)
     }
     const rows = this.#db.all<BackupRow>(
-      `SELECT * FROM backups WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ?`,
+      `SELECT * FROM backups WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ?`,
       ...params,
       filter.limit + 1,
     )
-    const page = rows.slice(0, filter.limit)
-    return {
-      items: page.map(toBackup),
-      next: rows.length > filter.limit ? String(page.at(-1)!.created_at) : null,
-    }
+    return toPage(rows, filter.limit, toBackup)
   }
 
   forSchedule(scheduleId: string): BackupRow[] {

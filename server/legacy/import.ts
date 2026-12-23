@@ -11,6 +11,7 @@ import {
   dumpOptions,
   type RetentionPolicy,
 } from '../../shared/schemas.ts'
+import type { ImportReport } from '../../shared/types.ts'
 import type { DatabaseRow } from '../data/databases.ts'
 import { findNewFiles, type legacyStamp, type Owner } from '../data/find-files.ts'
 import type { ScheduleRow } from '../data/schedules.ts'
@@ -52,14 +53,6 @@ const job = z.object({
 })
 export type LegacyJob = z.infer<typeof job>
 
-export interface ImportReport {
-  databases: number
-  schedules: number
-  backups: number
-  /** What could not be taken over exactly, in sentences for people. */
-  notes: string[]
-}
-
 /**
  * Takes over the jobs and files of version 1, once, on the first start of
  * version 2. The old files are read and never changed, so going back stays
@@ -94,6 +87,18 @@ export function importVersion1(services: Services): ImportReport | null {
     detail: `${plural(report.schedules, 'schedule')}, ${plural(report.backups, 'backup')}`,
   })
   return report
+}
+
+/** The report of the import, until someone has read it. */
+export function unreadImport({ settings }: Services): ImportReport | null {
+  const text = settings.getText('v1-import')
+  const report = text ? (JSON.parse(text) as ImportReport & { read?: boolean }) : null
+  return report && !report.read ? report : null
+}
+
+export function markImportRead(services: Services): void {
+  const report = unreadImport(services)
+  if (report) services.settings.setText('v1-import', JSON.stringify({ ...report, read: true }))
 }
 
 function readJobs(file: string, notes: string[]): LegacyJob[] {

@@ -5,6 +5,7 @@ import { type BackupRow, toBackup } from './data/backups.ts'
 import type { DatabaseRow } from './data/databases.ts'
 import { toRun } from './data/runs.ts'
 import { optionsOf, retentionOf, type ScheduleRow } from './data/schedules.ts'
+import { unreadImport } from './legacy/import.ts'
 import type { Services } from './services.ts'
 
 const DAYS = 30
@@ -173,6 +174,7 @@ export async function buildOverview(services: Services, twoFactor: boolean): Pro
         .some((schedule) => schedule.enabled === 1 && schedule.test_restore === 1),
     },
     problems: findProblems(services, disk),
+    imported: unreadImport(services),
   }
 }
 

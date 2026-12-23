@@ -65,7 +65,7 @@ export class Notifier {
       await transport.sendMail({
         from: email.from,
         to: email.to,
-        subject: `${alert.title} – ${this.#title}`,
+        subject: `[${this.#title}] ${alert.title}`,
         text: [...alert.body, ...this.#link(alert)].join('\n\n'),
         headers: { 'Auto-Submitted': 'auto-generated' },
       })
@@ -129,34 +129,32 @@ const escapeSlack = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 function emailProblem(error: unknown, email: StoredNotifications['email']): AppError {
-  const { code, message } = error as NodeJS.ErrnoException
+  const { code, message, syscall } = error as NodeJS.ErrnoException
   const fail = (text: string, hint?: string) => new AppError(502, 'email', text, { hint, cause: error })
-  switch (code) {
-    case 'EAUTH':
-      return fail(
-        'The mail server refused the username or password.',
-        'Gmail, Outlook and iCloud need an app password instead of your normal one.',
-      )
-    case 'EDNS':
-    case 'ENOTFOUND':
-      return fail(`The mail server “${email.host}” cannot be found.`)
-    case 'ECONNECTION':
-    case 'ECONNREFUSED':
-    case 'ETIMEDOUT':
-      return fail(
-        `There is no connection to the mail server at ${email.host}:${email.port}.`,
-        'Check the port. Many hosting providers block outgoing mail on port 25, and some on 465 and 587 too.',
-      )
-    case 'ETLS':
-      return fail(
-        'The mail server did not offer encryption in the expected way.',
-        'Port 465 needs “TLS”, port 587 needs “STARTTLS”.',
-      )
-    case 'EENVELOPE':
-      return fail(`The mail server refused an address: ${message.slice(0, 200)}`)
+  const TLS_HINT = 'Port 465 needs “TLS”, port 587 needs “STARTTLS”.'
+  if (code === 'EAUTH') {
+    return fail(
+      'The mail server refused the username or password.',
+      'Gmail, Outlook and iCloud need an app password instead of your normal one.',
+    )
   }
-  return fail(
-    `The mail could not be sent: ${message.slice(0, 200)}`,
-    'Port 465 needs “TLS”, port 587 needs “STARTTLS”.',
-  )
+  if (code === 'EDNS') return fail(`The mail server “${email.host}” cannot be found.`)
+  if (code === 'EENVELOPE') return fail(`The mail server refused an address: ${message.slice(0, 200)}`)
+  if (/certificate|self-signed|altnames/i.test(message)) {
+    return fail(
+      `The certificate of the mail server could not be verified: ${message.slice(0, 200)}`,
+      'Use the host name that is written in the certificate.',
+    )
+  }
+  if (code === 'ETLS' || /SSL routines|TLS handshake/.test(message)) {
+    return fail('The mail server did not offer encryption in the expected way.', TLS_HINT)
+  }
+  // The library uses one code for everything that goes wrong with a connection.
+  if (syscall === 'connect' || code === 'ETIMEDOUT' || code === 'ECONNECTION') {
+    return fail(
+      `There is no connection to the mail server at ${email.host}:${email.port}.`,
+      'Check the port. Many hosting providers block outgoing mail on port 25, and some on 465 and 587 too.',
+    )
+  }
+  return fail(`The mail could not be sent: ${message.slice(0, 200)}`, TLS_HINT)
 }

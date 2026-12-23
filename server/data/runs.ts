@@ -9,6 +9,7 @@ import type {
   RunTrigger,
 } from '../../shared/types.ts'
 import type { Db } from '../db/index.ts'
+import { parseCursor, toPage } from '../db/page.ts'
 import { notFound } from '../lib/errors.ts'
 import { newId } from '../lib/ids.ts'
 
@@ -54,7 +55,7 @@ export interface RunFilter {
   scheduleId?: string
   kind?: RunKind
   status?: 'problem'
-  before?: number
+  before?: string
   limit: number
 }
 
@@ -104,8 +105,8 @@ export class Runs {
   }
 
   list(filter: RunFilter): Page<Run> {
-    const where = ['created_at < ?']
-    const params: (string | number)[] = [filter.before ?? Number.MAX_SAFE_INTEGER]
+    const where = ['(created_at, id) < (?, ?)']
+    const params: (string | number)[] = parseCursor(filter.before)
     const add = (sql: string, value?: string) => {
       where.push(sql)
       if (value !== undefined) params.push(value)
@@ -115,15 +116,11 @@ export class Runs {
     if (filter.kind) add('kind = ?', filter.kind)
     if (filter.status === 'problem') add("status IN ('failed', 'warning')")
     const rows = this.#db.all<RunRow>(
-      `SELECT ${COLUMNS} FROM runs WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ?`,
+      `SELECT ${COLUMNS} FROM runs WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ?`,
       ...params,
       filter.limit + 1,
     )
-    const page = rows.slice(0, filter.limit)
-    return {
-      items: page.map(toRun),
-      next: rows.length > filter.limit ? String(page.at(-1)!.created_at) : null,
-    }
+    return toPage(rows, filter.limit, toRun)
   }
 
   active(): RunRow[] {
