@@ -162,7 +162,7 @@ Two folders hold everything:
 ## How it protects you
 
 - A new installation can only be claimed with the code from its log. Wrong passwords have to wait longer and longer. Two-factor sign-in is built in.
-- Replacing a database, deleting one together with its backups, showing the recovery key and changing the sign-in all ask for your password again, unless you entered it in the last ten minutes.
+- Restoring into an existing database, deleting one together with its backups, showing the recovery key and changing the sign-in all ask for your password again, unless you entered it in the last ten minutes.
 - Saved passwords are encrypted (AES-256-GCM) and never shown again. Whoever changes the address of a server has to enter its password again, so nobody can have it sent somewhere else.
 - PostgreSQL programs are started directly, without a shell in between, and never with a password on the command line, where others could read it.
 - A backup file is treated as something a stranger made. It is tested as a user without rights, and commands in it that would start a program on this server are refused.
