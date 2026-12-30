@@ -189,6 +189,52 @@ test('an error that cannot pass by itself is reported at once', async () => {
   assert.equal((await client.get(`/api/databases/${schedule(id).database_id}`)).body.health.state, 'failing')
 })
 
+test('a backup that somebody starts by hand sends messages too', async () => {
+  const notifications = (await client.get('/api/settings')).body.notifications
+  const onSuccess = async (on: boolean) => {
+    const { hasPassword, ...email } = notifications.email
+    const form = { email, webhook: { enabled: true, style: 'json' }, onSuccess: on }
+    assert.equal((await client.put('/api/settings/notifications', form)).status, 200)
+  }
+  const start = (id: string, options = DEFAULT_DUMP_OPTIONS) =>
+    client.post<Run>(`/api/databases/${id}/backup`, { options, testRestore: false, offsite: false })
+  const good = await addDatabase('By hand')
+
+  await client.finished(await start(good))
+  assert.equal((await messages()).length, 0, 'a good backup is no news unless you ask for it')
+  await onSuccess(true)
+  const { id } = await client.finished(await start(good))
+  const [done, ...others] = await messages()
+  assert.equal(others.length, 0)
+  assert.equal(done!.body.event, 'backup.succeeded')
+  assert.equal(done!.body.title, 'Backup of By hand finished')
+  assert.match(done!.body.text, /^Started by \S+: /)
+  assert.equal(done!.body.schedule, null)
+  assert.equal(done!.body.url, `${app.url}/activity/${id}`)
+  await onSuccess(false)
+
+  // Nobody tries again by itself, so every failure is news. The one who stops a backup knows it already.
+  const bad = await addDatabase('By hand, unreachable', { port: 1 })
+  for (let round = 0; round < 2; round++) await client.finished(await start(bad))
+  const failures = await messages()
+  assert.deepEqual(
+    failures.map((call) => call.body.event),
+    ['backup.failed', 'backup.failed'],
+  )
+  assert.match(failures[0]!.body.text, /^Started by \S+: Nothing accepts connections at/)
+  assert.doesNotMatch(failures[0]!.body.text, /tried/)
+
+  await pg.sql('SET ROLE app; CREATE TABLE public.held (i int);', 'small')
+  const lock = pg.sql('BEGIN; LOCK TABLE public.held; SELECT pg_sleep(1); COMMIT;', 'small')
+  await sleep(200)
+  const stopped = await start(good)
+  await client.post(`/api/runs/${stopped.body.id}/cancel`)
+  assert.equal((await client.finished(stopped)).status, 'cancelled')
+  assert.equal((await messages()).length, 0)
+  await lock
+  await pg.sql('DROP TABLE public.held;', 'small')
+})
+
 test('clean-up only touches backups of its own schedule and never the ones that are kept', async () => {
   const databaseId = await addDatabase('Tidy')
   const retention = { ...KEEP_EVERYTHING, keepLast: 2 }

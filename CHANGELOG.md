@@ -8,6 +8,10 @@ What changed in each version. The numbers follow [Semantic Versioning](https://s
 
 - The command to restore a backup by hand now says which version of PostgreSQL the server needs. An older server gives hundreds of errors.
 
+### Fixed
+
+- A backup that you started with "Back up now" never sent a message, not even when it failed. Now it does. "Also send a message after every good backup" counts for it too.
+
 ## [2.0.1] - 2026-12-23
 
 ### Added

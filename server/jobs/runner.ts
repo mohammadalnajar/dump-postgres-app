@@ -17,7 +17,7 @@ import { type VerifyInput, verify, verifySteps } from './verify.ts'
 
 const PIPELINES = { backup, verify, restore, copy }
 
-/** Told about every run of a schedule that has ended, to plan retries and send messages. */
+/** Told about every run that has ended, to plan retries and send messages. */
 export type AfterRun = (run: RunRow, outcome: { warnings: string[]; error: Explained | null }) => void
 
 interface Active {
