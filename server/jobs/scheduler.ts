@@ -66,7 +66,11 @@ export class Scheduler {
   }
 
   #afterRun(run: RunRow, warnings: string[], error: Explained | null, now = Date.now()): void {
-    if (run.kind !== 'backup' || !run.schedule_id) return
+    if (run.kind !== 'backup') return
+    if (!run.schedule_id) {
+      this.#afterBackupByHand(run, warnings, error)
+      return
+    }
     const { schedules } = this.#services
     const schedule = schedules.find(run.schedule_id)
     if (!schedule) return
@@ -83,15 +87,26 @@ export class Scheduler {
         )
       } else {
         schedules.setRetry(schedule.id, 0, null)
-        this.#alert(schedule, FAILURE, failureAlert(run, schedule, error), now)
+        this.#alert(schedule, FAILURE, failureAlert(run, schedule.name, error, schedule.attempt + 1), now)
       }
     } else if (run.status !== 'cancelled') {
       schedules.setRetry(schedule.id, 0, null)
       if (schedule.heartbeat_url) void this.#heartbeat(schedule.heartbeat_url, schedule.name)
-      if (warnings.length > 0) this.#alert(schedule, WARNING, warningAlert(run, schedule, warnings), now)
+      if (warnings.length > 0) this.#alert(schedule, WARNING, warningAlert(run, schedule.name, warnings), now)
       else this.#allGood(run, schedule)
     }
     this.#services.bus.emit({ type: 'changed', topics: ['schedules', 'databases'] })
+  }
+
+  /** Nothing tries this again and no earlier message was about it, so the outcome is always news. */
+  #afterBackupByHand(run: RunRow, warnings: string[], error: Explained | null): void {
+    const { notifier } = this.#services
+    const source = `Started by ${run.actor ?? 'someone'}`
+    if (error) notifier.send(failureAlert(run, source, error))
+    // The one who stopped it knows that already.
+    else if (run.status === 'cancelled') return
+    else if (warnings.length > 0) notifier.send(warningAlert(run, source, warnings))
+    else notifier.send(goodAlert(run, source))
   }
 
   #alert(schedule: ScheduleRow, level: number, alert: Alert, now: number): void {
@@ -104,15 +119,7 @@ export class Scheduler {
   #allGood(run: RunRow, schedule: ScheduleRow): void {
     const recovered = schedule.alert_level > 0
     if (recovered) this.#services.schedules.setAlert(schedule.id, 0, null)
-    this.#services.notifier.send({
-      event: recovered ? 'backup.recovered' : 'backup.succeeded',
-      title: recovered
-        ? `Backups of ${run.database_name} work again`
-        : `Backup of ${run.database_name} finished`,
-      body: [`${schedule.name}: ${run.summary ?? 'finished.'}`],
-      path: `/activity/${run.id}`,
-      data: facts(run),
-    })
+    this.#services.notifier.send(goodAlert(run, schedule.name, recovered))
   }
 
   async #heartbeat(url: string, name: string): Promise<void> {
@@ -133,23 +140,37 @@ const facts = (run: RunRow) => ({
   runId: run.id,
 })
 
-function failureAlert(run: RunRow, schedule: ScheduleRow, error: Explained): Alert {
-  const tries = schedule.attempt > 0 ? [`It was tried ${schedule.attempt + 1} times.`] : []
+// "source" is the schedule or the person that started the backup.
+
+function goodAlert(run: RunRow, source: string, recovered = false): Alert {
+  return {
+    event: recovered ? 'backup.recovered' : 'backup.succeeded',
+    title: recovered
+      ? `Backups of ${run.database_name} work again`
+      : `Backup of ${run.database_name} finished`,
+    body: [`${source}: ${run.summary ?? 'finished.'}`],
+    path: `/activity/${run.id}`,
+    data: facts(run),
+  }
+}
+
+function failureAlert(run: RunRow, source: string, error: Explained, attempts = 1): Alert {
+  const tries = attempts > 1 ? [`It was tried ${attempts} times.`] : []
   return {
     event: 'backup.failed',
     title: `Backup of ${run.database_name} failed`,
-    body: [`${schedule.name}: ${error.message}`, ...(error.hint ? [error.hint] : []), ...tries],
+    body: [`${source}: ${error.message}`, ...(error.hint ? [error.hint] : []), ...tries],
     path: `/activity/${run.id}`,
     data: { ...facts(run), error: error.message, hint: error.hint },
   }
 }
 
-function warningAlert(run: RunRow, schedule: ScheduleRow, warnings: string[]): Alert {
+function warningAlert(run: RunRow, source: string, warnings: string[]): Alert {
   const took = run.finished_at && run.started_at ? formatDuration(run.finished_at - run.started_at) : null
   return {
     event: 'backup.warning',
     title: `Backup of ${run.database_name} needs attention`,
-    body: [`${schedule.name} made a backup${took ? ` in ${took}` : ''}, but:`, ...warnings],
+    body: [`${source}: the backup was made${took ? ` in ${took}` : ''}, but:`, ...warnings],
     path: `/activity/${run.id}`,
     data: { ...facts(run), warnings },
   }
